@@ -105,6 +105,11 @@ details input{width:5em;font:400 .9rem var(--f-mono);padding:5px 6px;border:1px 
 .evlog .mono{font-size:.78rem;color:var(--sumi2)}
 .evlog i{width:9px;height:9px;border-radius:50%}
 .tunes{display:grid;gap:14px}
+.presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--sumi);border-radius:3px;overflow:hidden}
+.preset{appearance:none;border:0;border-left:1px solid var(--sumi);background:none;color:var(--sumi);font:400 .95rem/1.2 var(--f-body);padding:11px 8px;cursor:pointer}
+.preset:first-child{border-left:0}
+.preset:hover{background:rgba(42,38,32,.06)}
+.preset[aria-pressed=true]{background:var(--green);color:#FBF8F0}
 .tune{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:2px 12px;align-items:center}
 .tune label{font-size:.95rem}
 .tune .tr{grid-column:1;display:grid;grid-template-columns:30px minmax(0,1fr) 30px;gap:8px;align-items:center}
@@ -209,10 +214,15 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
   <section class="card" aria-labelledby="tuTitle">
     <h2 id="tuTitle">Drawing sensitivity</h2>
     <p class="fine">Changes reach the iPad at once, even during a session.</p>
+    <div class="presets" role="group" aria-label="Presets">
+      <button class="preset" type="button" data-preset="forgiving" aria-pressed="false">Forgiving</button>
+      <button class="preset" type="button" data-preset="balanced" aria-pressed="false">Balanced</button>
+      <button class="preset" type="button" data-preset="strict" aria-pressed="false">Strict</button>
+    </div>
+    <p class="fine" style="margin-top:-8px">Each preset sets everything below. Balanced is the default. Strict matches the timings of the online version.</p>
     <div class="tunes" id="tuneRows"></div>
     <label class="toggle"><input type="checkbox" id="tuLearn"> Keep learning the visitor's usual focus during the recording</label>
     <p class="fine" style="margin-top:-8px">On, the usual level follows the visitor through the minute, so a slow drift does not stop the drawing. Off, it stays where the baseline left it.</p>
-    <div><button class="btn quiet" id="tuneReset" type="button">Back to the demo defaults</button></div>
   </section>
 
   <section class="card wide" aria-labelledby="bwTitle">
@@ -226,7 +236,7 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
         <ol class="evlog" id="evLog"></ol>
       </aside>
     </div>
-    <p class="fine">Focus is shown as distance from the visitor's usual level, the solid line at 0, in units of how far it usually swings. The dots are each second's reading and the black line is the smoothed focus the drawing follows. It draws while the line is above the dashed line, which sits the tolerance below usual. Shading shows what the drawing was doing, green while drawing, ochre while a dip is forgiven and red while it pulls back. Blinks, jaw or muscle tension and movement come straight from the headset on this computer. Focus changes, motifs and flowers are reported by the iPad. Hover the chart to read any moment.</p>
+    <p class="fine">Focus is shown as distance from the visitor's usual level, the solid line at 0, in units of how far it usually swings. The dots are each second's reading and the black line is the smoothed focus the drawing follows. The green line is the best focus reached so far in the baseline, and the dashed drawing line sits the tolerance below it. Both move while the baseline runs and hold once the recording starts. It draws while the black line is above the dashed line. Shading shows what the drawing was doing, green while drawing, ochre while a dip is forgiven and red while it pulls back. Blinks, jaw or muscle tension and movement come straight from the headset on this computer. Focus changes, motifs and flowers are reported by the iPad. Hover the chart to read any moment.</p>
   </section>
 </main>
 
@@ -251,7 +261,7 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
 const $ = s => document.querySelector(s);
 const TAU = Math.PI * 2;
 const FAST = /[?&]fast\b/.test(location.search); // testing: one epoch every 83 ms, to match the display's fast clock
-const S = { tol: 0.5, learn: 1, thr: 1 / (1 + Math.exp(0.5)), bloom: 16, next: 2, grace: 4, unwind: 6, sustain: 4 }; // the demo's defaults; the control page can change them live, and thr follows tol
+const S = { tol: 1.5, learn: 0, thr: 0.5, bloom: 20, next: 2, grace: 3, unwind: 4, sustain: 5 }; // the demo's defaults (the Balanced preset); the control page can change them live, and thr is set each second from the baseline's best focus less tol
 const S_DEFAULT = { ...S };
 const BANDS = ["delta", "theta", "alpha", "beta", "gamma"];
 const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -574,10 +584,10 @@ function renderReadout() {
   const d = disp, mine = d && sid && d.sid === sid, live = mine && (d.stage === "baseline" || d.stage === "record");
   let txt;
   if (!live) txt = TLX.start != null ? "Session over. Hover the chart to read any moment." : "Brainwaves and activity are live. Focus appears once a session starts.";
-  else if (!d.ok) txt = "Learning this visitor's usual focus. It appears after about 12 seconds.";
+  else if (!d.ok) txt = "Learning this visitor's usual focus. It appears about 8 seconds into the baseline.";
   else {
-    const above = d.fz >= -TUNE.tol;
-    txt = `Focus ${sgn(d.fz)} from usual · this second ${sgn(d.sz)} · draws above ${sgn(-TUNE.tol)} · ${above ? "drawing range" : "below the drawing range"}`;
+    const above = d.fz >= d.ln;
+    txt = `Focus ${sgn(d.fz)} · baseline best ${sgn(d.bm)} · drawing line ${sgn(d.ln)} · ${above ? "above the line" : "below the line"}`;
     if (d.stage === "record") txt += ` · focused for ${Math.round(d.fs || 0)} s of the recording`;
   }
   $("#readout").textContent = txt;
@@ -646,10 +656,17 @@ function drawWaves() {
   g.textAlign = "start"; g.fillStyle = "#2A2620"; g.fillText("Activity", 0, aTop - 12 * d);
   g.save(); g.beginPath(); g.rect(L, 0, R - L, h); g.clip();
   // threshold, each second's score, and the focus the drawing follows
-  g.fillStyle = "rgba(47,122,98,.07)"; g.fillRect(L, fy(0), R - L, fy(-TUNE.tol) - fy(0)); // the tolerance: below usual, still drawing
   g.strokeStyle = "rgba(42,38,32,.55)"; g.lineWidth = 1.2 * d; g.beginPath(); g.moveTo(L, Math.round(fy(0)) + .5); g.lineTo(R, Math.round(fy(0)) + .5); g.stroke();
-  g.fillStyle = "#6B6355"; g.textAlign = "right"; g.fillText("usual level", R - 4 * d, fy(0) - 8 * d); g.textAlign = "start";
-  g.setLineDash([5 * d, 4 * d]); g.strokeStyle = "#A9553E"; g.lineWidth = 1.2 * d; g.beginPath(); g.moveTo(L, fy(-TUNE.tol)); g.lineTo(R, fy(-TUNE.tol)); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "#6B6355"; g.fillText("usual level", L + 6 * d, fy(0) - 8 * d);
+  // the baseline's best focus, and the drawing line the tolerance below it; both move while the baseline finds new bests
+  const steps = key => { g.beginPath(); let on = false; for (let i = 0; i < fo.length; i++) { const p = fo[i]; if (i && p.t - fo[i - 1].t > 2 * SPEED) on = false; const X = x(p.t), Y = fy(p[key]); if (on) { g.lineTo(X, fy(fo[i - 1][key])); g.lineTo(X, Y); } else g.moveTo(X, Y); on = true; } if (fo.length) g.lineTo(x(fo[fo.length - 1].t + 0.25 * SPEED), fy(fo[fo.length - 1][key])); };
+  if (fo.length) {
+    g.fillStyle = "rgba(47,122,98,.08)";
+    for (let i = 0; i < fo.length; i++) { const p = fo[i], q = fo[i + 1], x1 = q && q.t - p.t < 2 * SPEED ? x(q.t) : x(p.t + 0.25 * SPEED); g.fillRect(x(p.t), fy(p.bm), x1 - x(p.t), fy(p.ln) - fy(p.bm)); }
+    g.strokeStyle = "rgba(47,122,98,.8)"; g.lineWidth = 1.2 * d; steps("bm"); g.stroke();
+    g.setLineDash([5 * d, 4 * d]); g.strokeStyle = "#A9553E"; g.lineWidth = 1.3 * d; steps("ln"); g.stroke(); g.setLineDash([]);
+    const last = fo[fo.length - 1]; g.textAlign = "right"; g.fillStyle = "#2F7A62"; g.fillText("baseline best", R - 4 * d, fy(last.bm) - 8 * d); g.fillStyle = "#A9553E"; g.fillText("drawing line", R - 4 * d, fy(last.ln) + 10 * d); g.textAlign = "start";
+  }
   g.fillStyle = "rgba(42,38,32,.42)";
   for (const s of TLX.scores) { if (s.t < a || s.t > b) continue; g.beginPath(); g.arc(x(s.t), fy(s.v), 2.4 * d, 0, TAU); g.fill(); }
   g.strokeStyle = "#2A2620"; g.lineWidth = 2 * d; g.lineJoin = "round"; g.beginPath();
@@ -679,7 +696,7 @@ function drawWaves() {
     const fv = nearest(fo, t, 1 * SPEED), sv = nearest(TLX.scores, t, 0.8 * SPEED), wv = nearest(TLX.waves, t, 1 * SPEED), ev = TLX.events.filter(e => Math.abs(e.t - t) <= 0.75 * SPEED);
     const PHW = { rest: "not drawing", drawing: "drawing", grace: "holding", unwinding: "unwinding", bloom: "flower complete" };
     const lines = [`<b>${rel != null ? fmtT(t - rel) : stamp(t)}</b>`];
-    if (fv) lines.push(`Focus ${sgn(fv.f)} from usual${fv.stage === "record" ? `, ${PHW[fv.ph] || fv.ph}` : ""}`);
+    if (fv) lines.push(`Focus ${sgn(fv.f)} from usual${fv.stage === "record" ? `, ${PHW[fv.ph] || fv.ph}` : ""}`, `Baseline best ${sgn(fv.bm)}, drawing line ${sgn(fv.ln)}`);
     if (sv) lines.push(`This second ${sgn(sv.v)}`);
     if (wv) lines.push(BANDS.map(k => `${BSYM[k].split(" ")[0]} ${Math.round(wv.rel[k] * 100)}%`).join("  "));
     for (const e of ev) lines.push(escapeHtml(e.label));
@@ -694,29 +711,36 @@ function renderKeys(relv) {
 
 /* ================= drawing sensitivity, sent to the iPad ================= */
 const TUNE_FIELDS = [
-  ["tol", "Tolerance below usual focus", 0, 3, 0.05, v => `${v.toFixed(2)} SD`, "0 draws only while focus is at or above the visitor's usual level. 0.50 also draws while it is up to half a usual swing below."],
+  ["tol", "Tolerance below the baseline's best", 0, 4, 0.05, v => `${v.toFixed(2)} SD`, "How far below the highest focus reached during the baseline still draws. 0 asks the visitor to match their best moment at rest. Larger is more forgiving."],
   ["bloom", "Seconds of focus per flower", 4, 40, 0.5, v => `${+v.toFixed(2)} s`, "Fewer seconds draws faster."],
   ["grace", "Seconds a dip is forgiven", 0, 12, 0.25, v => `${+v.toFixed(2)} s`, "The drawing waits this long before pulling back."],
   ["unwind", "Seconds to unwind a whole flower", 1, 20, 0.5, v => `${+v.toFixed(2)} s`, "More seconds keeps the drawing on screen longer."],
   ["sustain", "Seconds to earn a band's motif", 1, 10, 1, v => `${v} s`, "How long a band must stay raised to appear on the chart."]
 ];
 let TUNE = { ...S_DEFAULT };
-try { Object.assign(TUNE, JSON.parse(store.get("meditate-tune3") || "{}")); } catch (e) {} // tune3: tolerance in deviations from the visitor's usual focus
+try { Object.assign(TUNE, JSON.parse(store.get("meditate-tune5") || "{}")); } catch (e) {} // tune5: tolerance below the baseline's best focus
 $("#tuneRows").innerHTML = TUNE_FIELDS.map(([k, label, lo, hi, st, , help]) => `<div class="tune"><label for="tu-${k}">${label}</label><div class="tr"><button type="button" class="nudge" data-k="${k}" data-d="-1" aria-label="${label}, down one step">−</button><input type="range" id="tu-${k}" min="${lo}" max="${hi}" step="${st}"><button type="button" class="nudge" data-k="${k}" data-d="1" aria-label="${label}, up one step">+</button></div><output id="tv-${k}"></output><p>${help}</p></div>`).join("");
-function showTune() { for (const [k, , , , , f] of TUNE_FIELDS) { $("#tu-" + k).value = TUNE[k]; $("#tv-" + k).textContent = f(+TUNE[k]); } $("#tuLearn").checked = !!TUNE.learn; }
+function showTune() { for (const [k, , , , , f] of TUNE_FIELDS) { $("#tu-" + k).value = TUNE[k]; $("#tv-" + k).textContent = f(+TUNE[k]); } $("#tuLearn").checked = !!TUNE.learn; markPreset(); }
 $("#tuLearn").addEventListener("change", e => { TUNE.learn = e.target.checked ? 1 : 0; sendTune(); });
-function sendTune() { store.set("meditate-tune3", JSON.stringify(TUNE)); if (roomRef) roomRef.child("opts/tune3").set(TUNE); }
+function sendTune() { markPreset(); store.set("meditate-tune5", JSON.stringify(TUNE)); if (roomRef) roomRef.child("opts/tune5").set(TUNE); }
 for (const [k, , , , , f] of TUNE_FIELDS) $("#tu-" + k).addEventListener("input", e => { TUNE[k] = +e.target.value; $("#tv-" + k).textContent = f(TUNE[k]); sendTune(); });
 for (const b of document.querySelectorAll(".nudge")) b.addEventListener("click", () => {
   const k = b.dataset.k, [, , lo, hi, st, f] = TUNE_FIELDS.find(x => x[0] === k);
   TUNE[k] = Math.min(hi, Math.max(lo, Math.round((TUNE[k] + st * +b.dataset.d) / st) * st)); TUNE[k] = +TUNE[k].toFixed(2);
   $("#tu-" + k).value = TUNE[k]; $("#tv-" + k).textContent = f(TUNE[k]); sendTune();
 });
-$("#tuneReset").addEventListener("click", () => { TUNE = { ...S_DEFAULT }; showTune(); sendTune(); });
+/* presets set everything at once; Balanced is the demo default, Strict uses the online page's timings */
+const PRESETS = {
+  forgiving: { tol: 2.25, learn: 1, bloom: 16, grace: 4, unwind: 6, sustain: 4 },
+  balanced: { tol: 1.5, learn: 0, bloom: 20, grace: 3, unwind: 4, sustain: 5 },
+  strict: { tol: 0.75, learn: 0, bloom: 24, grace: 2, unwind: 3, sustain: 6 }
+};
+for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => { Object.assign(TUNE, PRESETS[b.dataset.preset]); showTune(); sendTune(); });
+function markPreset() { for (const b of document.querySelectorAll("[data-preset]")) { const p = PRESETS[b.dataset.preset]; b.setAttribute("aria-pressed", String(Object.keys(p).every(k => Math.abs(+TUNE[k] - p[k]) < 1e-6))); } }
 showTune();
 let tuneSeen = false;
 function onOpts(o) { // the room's settings win, so two control pages never disagree; a fresh room gets this page's
-  if (o && o.tune3) { TUNE = Object.assign({ ...S_DEFAULT }, o.tune3); store.set("meditate-tune3", JSON.stringify(TUNE)); showTune(); }
+  if (o && o.tune5) { TUNE = Object.assign({ ...S_DEFAULT }, o.tune5); store.set("meditate-tune5", JSON.stringify(TUNE)); showTune(); }
   else if (!tuneSeen) sendTune();
   tuneSeen = true;
 }
@@ -847,7 +871,7 @@ function onBeat() {
     lastStage = disp.stage;
   }
   if (mine && (disp.stage === "baseline" || disp.stage === "record") && disp.ok) {
-    TLX.foci.push({ t, f: disp.fz, ph: disp.ph || "rest", stage: disp.stage });
+    TLX.foci.push({ t, f: disp.fz, ph: disp.ph || "rest", stage: disp.stage, bm: disp.bm, ln: disp.ln });
     if (disp.n !== beat.n) { beat.n = disp.n; TLX.scores.push({ t, v: disp.sz }); }
   }
   iPadEvents(disp);
@@ -942,10 +966,10 @@ function render() {
   $("#stageLine").textContent = online ? (STAGE[st] || st) : "iPad not connected";
   const instr = online && st === "baseline" && disp.i >= 0 && INSTRUCTIONS[Math.min(disp.i, INSTRUCTIONS.length - 1)];
   const PH = {
-    rest: "<b>Not drawing.</b> Focus is further below usual than the tolerance allows.",
-    drawing: "<b>Drawing.</b> Focus is within the tolerance or above usual.",
+    rest: "<b>Not drawing.</b> Focus is below the drawing line.",
+    drawing: "<b>Drawing.</b> Focus is above the drawing line.",
     grace: "<b>Holding.</b> Focus dipped for a moment, so the drawing waits.",
-    unwinding: "<b>Unwinding.</b> Focus has stayed below the tolerance, so the drawing pulls back.",
+    unwinding: "<b>Unwinding.</b> Focus has stayed below the drawing line, so the drawing pulls back.",
     bloom: "<b>Flower complete.</b> The next one starts after focus holds a little longer."
   };
   $("#phaseLine").innerHTML = st === "baseline" ? `<b>Baseline.</b> Nothing is drawn yet. ${instr ? escapeHtml(instr[0]) : ""}` : st === "record" && mine ? PH[disp.ph] || "" : "";

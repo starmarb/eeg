@@ -288,7 +288,7 @@ const $ = s => document.querySelector(s);
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const FAST = location.hash === "#fast" || /[?&]fast\b/.test(location.search); // demo: simulated time runs 12× faster
-const S = { tol: 0.5, learn: 1, thr: 1 / (1 + Math.exp(0.5)), bloom: 16, next: 2, grace: 4, unwind: 6, sustain: 4 }; // the demo's defaults; the control page can change them live, and thr follows tol
+const S = { tol: 1.5, learn: 0, thr: 0.5, bloom: 20, next: 2, grace: 3, unwind: 4, sustain: 5 }; // the demo's defaults (the Balanced preset); the control page can change them live, and thr is set each second from the baseline's best focus less tol
 const S_DEFAULT = { ...S };
 let src = "sim";
 
@@ -498,7 +498,7 @@ function baseStats() { // the baseline's typical level, and how far it usually s
   return { mu, sdR, sdS };
 }
 function resetEngine() {
-  Object.assign(E, { n: 0, bRaw: [], bSm: [], frozen: null, sIdx: null, raw: null, zRaw: null, zSm: null, hist: Object.fromEntries(BANDS.map(b => [b, []])), idxHist: [], flatHist: [], focus: null, focusEma: 0.3,
+  Object.assign(E, { n: 0, bRaw: [], bSm: [], frozen: null, sIdx: null, raw: null, zRaw: null, zSm: null, bBest: [], best: null, line: null, hist: Object.fromEntries(BANDS.map(b => [b, []])), idxHist: [], flatHist: [], focus: null, focusEma: 0.3,
     z: Object.fromEntries(BANDS.map(b => [b, 0])), zs: Object.fromEntries(BANDS.map(b => [b, 0])), cnt: Object.fromEntries(BANDS.map(b => [b, 0])), gap: Object.fromEntries(BANDS.map(b => [b, 0])),
     ref: {}, last: null, up: {} });
 }
@@ -521,17 +521,21 @@ function feed(ep) {
   E.idxHist.push(idx); if (E.idxHist.length > 180) E.idxHist.shift();
   /* the demo measures focus as distance from this visitor's usual level, in units of how far it usually swings.
      The usual level is learned from the baseline and, unless turned off, keeps learning through the recording.
-     It draws while focus is no more than S.tol of those units below usual. A blink or movement still counts at a lower weight,
+     The standard is the best smoothed focus the baseline reached, and it draws while focus is no more than S.tol below it. A blink or movement still counts at a lower weight,
      since a visitor who blinks often would otherwise leave nothing to learn from. */
   E.sIdx = E.sIdx == null ? idx : E.sIdx + (ep.artifact ? 0.12 : 0.35) * (idx - E.sIdx);
+  if (E.n > 3 && !armed) E.bBest.push(E.sIdx); // the baseline's smoothed focus, second by second, for finding its best
   if (E.n > 3 && (!armed || S.learn)) { E.bRaw.push(idx); E.bSm.push(E.sIdx); if (E.bRaw.length > 150) { E.bRaw.shift(); E.bSm.shift(); } }
-  if (armed && !E.frozen && E.bRaw.length >= 8) E.frozen = baseStats(); // the baseline as it stood when the recording began, for when learning is off
-  const bs = !S.learn && E.frozen ? E.frozen : E.bRaw.length >= 8 ? baseStats() : null;
+  if (armed && !E.frozen && E.bRaw.length >= 5) E.frozen = baseStats(); // the baseline as it stood when the recording began, for when learning is off
+  const bs = !S.learn && E.frozen ? E.frozen : E.bRaw.length >= 5 ? baseStats() : null;
   if (bs) {
     const soft = z => 1 / (1 + Math.exp(-z)); // the drawing compares on this curve, which never pins at 0 or 1
     E.zRaw = (idx - bs.mu) / bs.sdR; E.zSm = (E.sIdx - bs.mu) / bs.sdS;
     E.raw = soft(E.zRaw); E.focus = soft(E.zSm);
-  } else { E.raw = null; E.focus = null; E.zRaw = null; E.zSm = null; }
+    // the standard: the best the baseline reached, held between 0 and 2.5 so one odd second cannot set it out of reach
+    E.best = Math.max(0, Math.min(2.5, Math.max(...E.bBest.map(v => (v - bs.mu) / bs.sdS))));
+    E.line = E.best - S.tol; S.thr = soft(E.line);
+  } else { E.raw = null; E.focus = null; E.zRaw = null; E.zSm = null; E.best = null; E.line = null; }
   E.flatHist.push(ep.flat); if (E.flatHist.length > 120) E.flatHist.shift();
 
   // a band that stays above its own baseline for S.sustain seconds earns its motif; staying longer raises its level
@@ -1860,7 +1864,7 @@ function join(r) {
     if (!c || c.id === lastCmd) return;
     lastCmd = c.id; onCmd(c);
   });
-  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune3); });
+  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune5); });
   roomRef.child("control").on("value", s => { ctlOnline = s.exists(); updateRoomLine(); });
   updateRoomLine();
   setInterval(tick, 250);
@@ -1910,14 +1914,14 @@ function endSession(reason) {
 }
 
 /* sensitivity from the control page, kept within sensible bounds */
-const TUNE_RANGE = { tol: [0, 3], bloom: [4, 40], grace: [0, 12], unwind: [1, 20], sustain: [1, 10], next: [0, 6] };
+const TUNE_RANGE = { tol: [0, 4], bloom: [4, 40], grace: [0, 12], unwind: [1, 20], sustain: [1, 10], next: [0, 6] };
 function applyTune(tu) {
   for (const k in TUNE_RANGE) {
     const v = tu && typeof tu[k] === "number" ? tu[k] : S_DEFAULT[k], [lo, hi] = TUNE_RANGE[k];
     S[k] = Math.min(hi, Math.max(lo, v));
   }
   S.learn = tu && typeof tu.learn === "number" ? (tu.learn ? 1 : 0) : S_DEFAULT.learn;
-  S.thr = 1 / (1 + Math.exp(S.tol)); // the drawing compares on the soft curve; tol deviations below usual sits here on it
+  if (E.best != null) { E.line = E.best - S.tol; S.thr = 1 / (1 + Math.exp(-E.line)); } // a change applies at once, not at the next second
 }
 function applyBell() {
   if (inSession() && bellWanted && keepCtx && !audio.bell) {
@@ -1942,6 +1946,7 @@ function pushState() {
     st: Math.round(sessionT * 10) / 10, sc: E.raw == null || E.focus == null ? -1 : Math.round(E.raw * 100) / 100, fs: Math.round(TL.focusSec * 10) / 10,
     ok: E.zSm == null ? 0 : 1, fz: Math.round(Math.max(-4, Math.min(4, Math.log((f + 1e-4) / (1 - f + 1e-4)))) * 100) / 100,
     sz: E.zRaw == null ? 0 : Math.round(Math.max(-4, Math.min(4, E.zRaw)) * 100) / 100,
+    bm: E.best == null ? 0 : Math.round(E.best * 100) / 100, ln: E.line == null ? 0 : Math.round(E.line * 100) / 100,
     mo: TL.motifs.length, mb: TL.motifs.length ? TL.motifs[TL.motifs.length - 1].band : "", bl: blooms,
     sid, res, key: savedKey, why, audio: keepCtx ? keepCtx.state : "locked", at: FB.TS
   }).catch(() => {});
