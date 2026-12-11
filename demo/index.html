@@ -145,6 +145,8 @@ body.display .flip-in{height:clamp(380px,calc(100dvh - 240px),640px)}
   body.display .flip-in{height:clamp(360px,calc(100dvh - 640px),620px)}
   .keep{width:auto;grid-template-columns:auto auto;justify-content:center;align-items:center;text-align:left;gap:28px}
 }
+body.mirror .roomline,body.mirror .tapgate{display:none!important}
+body.mirror{overflow:hidden;pointer-events:none}
 </style>
 </head>
 <body>
@@ -1654,6 +1656,8 @@ new ResizeObserver(() => { if (stage === "baseline" || stage === "record") build
 let lastT = performance.now();
 function frame(now) {
   const raw = Math.min(1, (now - lastT) / 1000), dt = Math.min(0.1, raw); lastT = now;
+  frames++;
+  if (MIRROR) { mirrorFrame(dt); requestAnimationFrame(frame); return; }
   if (stage === "baseline" || stage === "record") {
     const sdt = tickSources(raw);
     if (stage === "baseline" || stage === "record") step(dt, sdt);
@@ -1775,10 +1779,13 @@ let res = "", savedKey = "", why = "", keepCtx = null, kioskWake = null, ctlOnli
 const keep = $("#keep"), keepQr = $("#keepQr"), keepText = $("#keepText");
 const BASE = location.origin + location.pathname + (FB.local ? "?local" : "");
 const inSession = () => stage === "baseline" || stage === "record";
+const MIRROR = /[?&]mirror\b/.test(location.search); // the small copy on the control page, drawn from what the iPad reports
+let frames = 0, mstate = null, mKey = "";
 
 function demoStart() {
   const h = location.hash;
   if (h.startsWith("#s=") || h.startsWith("#c=")) { viewer(h); return; }
+  if (MIRROR) { mirror(); return; }
   document.body.classList.add("display");
   setStage("intro");
   if (!FB.ok) { roomLine("This browser can't run the demo display."); return; }
@@ -1892,20 +1899,21 @@ function tick() {
   // the computer stopped sending: the visitor should not sit in front of a frozen screen
   if (inSession() && now - lastEpochAt > (FAST ? 4000 : 8000)) { endSession("signal"); return; }
   if (stage !== lastStage) { lastStage = stage; applyBell(); pushState(true); return; }
-  if (now - lastPush > (inSession() ? 500 : 5000)) pushState(false);
+  if (now - lastPush > (inSession() ? 250 : 5000)) pushState(false);
 }
 function pushState() {
   if (!roomRef) return;
   lastPush = performance.now();
   roomRef.child("display").set({
     stage, i: instrI, t: Math.round(tlNow() * 10) / 10, f: Math.round(f * 100) / 100, n: E.n, rec: TL.epochs.length,
+    fi, p: Math.round(p * 1000) / 1000, ph: phase, fr: frames,
     sid, res, key: savedKey, why, audio: keepCtx ? keepCtx.state : "locked", at: FB.TS
   }).catch(() => {});
 }
 
 /* the end of a recording: only a full minute is saved and gets a code */
 async function demoResult(packed) {
-  if (!document.body.classList.contains("display")) return;
+  if (MIRROR || !document.body.classList.contains("display")) return;
   const mySid = sid, got = TL.epochs.length, need = Math.round(TL.window * 0.9);
   keep.hidden = false; keepQr.hidden = true;
   if (!packed || got < need) {
@@ -1931,6 +1939,56 @@ async function demoResult(packed) {
     keepText.textContent = "Scan with your phone camera to keep your chart.";
   } catch (e) { res = "incomplete"; keepText.textContent = "This chart could not be turned into a QR code."; }
   pushState(true);
+}
+
+/* ================= the mirror: the iPad's screen, redrawn on the control page from the state the iPad sends four times a second ================= */
+function mirror() {
+  document.body.classList.add("display", "mirror");
+  setStage("intro");
+  const r = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
+  if (!FB.ok || !ROOM_RE.test(r)) return;
+  FB.ref(`rooms/${r}/display`).on("value", s => onMirror(s.val()));
+}
+function onMirror(d) {
+  mstate = d;
+  if (!d) { if (stage !== "intro") setStage("intro"); return; }
+  const st = d.stage === "painting" ? "record" : d.stage;
+  if (st === "baseline" || st === "record") {
+    if (stage !== st) {
+      const fresh = stage !== "baseline" && stage !== "record";
+      setStage(st); room.classList.remove("dawn");
+      if (st === "record") { instr.textContent = ""; instr.classList.remove("on"); fi = d.fi || 0; p = d.p || 0; fillA = [0, 0, 0, 0]; }
+      const paint = () => { t.clearRect(0, 0, W, H); drawScreenBg(); };
+      if (fresh) requestAnimationFrame(() => { buildHall(); paint(); }); else paint();
+    }
+    if (st === "baseline") {
+      const line = d.i >= 0 && INSTRUCTIONS[Math.min(d.i, INSTRUCTIONS.length - 1)], txt = line ? line[0] : "";
+      if (instr.textContent !== txt) { instr.textContent = txt; instr.classList.toggle("on", !!txt); }
+    }
+  } else if (st === "result") {
+    if (d.key && d.key !== mKey) { mKey = d.key; loadMirrorChart(d.key); }
+    else if (!d.key && d.res !== "saving" && stage !== "intro") { mKey = ""; setStage("intro"); }
+  } else if (stage !== "intro") { mKey = ""; setStage("intro"); }
+}
+async function loadMirrorChart(key) {
+  try {
+    const snap = await withTimeout(FB.ref("sessions/" + key).once("value"), 10000), v = snap.val();
+    if (!v || key !== mKey) return;
+    showResult(decodeSession(v.code));
+    keep.hidden = false; keepQr.hidden = false;
+    paintQR(keepQr, [[`${BASE}#s=${key}`, "Byte"]], "M", 270);
+    keepText.textContent = "Scan with your phone camera to keep your chart.";
+  } catch (e) {}
+}
+function mirrorFrame(dt) {
+  const d = mstate;
+  if (stage !== "record" || !d || W <= 2) return;
+  if ((d.fi || 0) !== fi) { fi = d.fi || 0; p = d.p || 0; fillA = [0, 0, 0, 0]; t.clearRect(0, 0, W, H); drawScreenBg(); }
+  p += ((d.p || 0) - p) * (1 - Math.exp(-dt / 0.2)); // the iPad reports four times a second; ease between reports
+  f = d.f || 0; phase = d.ph || "rest";
+  const F = flower();
+  for (let l = 0; l < F.span.length; l++) { const done = p >= F.span[l].b - 1e-6 ? 1 : 0; fillA[l] += (done - fillA[l]) * (1 - Math.exp(-dt / 0.45)); }
+  drawTrace();
 }
 
 /* ================= start ================= */
