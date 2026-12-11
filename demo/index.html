@@ -281,7 +281,8 @@ const $ = s => document.querySelector(s);
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const FAST = location.hash === "#fast" || /[?&]fast\b/.test(location.search); // demo: simulated time runs 12× faster
-const S = { thr: 0.6, bloom: 24, next: 3, grace: 2, unwind: 3, sustain: 6 };
+const S = { thr: 0.5, bloom: 16, next: 2, grace: 4, unwind: 6, sustain: 4 }; // the demo's defaults; the control page can change them live
+const S_DEFAULT = { ...S };
 let src = "sim";
 
 /* ================= geometry helpers (unit coords, y up) ================= */
@@ -509,6 +510,7 @@ function feed(ep) {
   if (E.n >= CALIB) {
     const lo = pct(E.idxHist, 0.2), hi = pct(E.idxHist, 0.8);
     const v = hi - lo < 1e-9 ? 0.5 : Math.max(0, Math.min(1, (idx - lo) / (hi - lo)));
+    E.raw = v; // this second's score, before smoothing, for the control page
     if (!ep.artifact) E.focusEma += 0.35 * (v - E.focusEma);
     E.focus = E.focusEma;
   } else E.focus = null;
@@ -1339,7 +1341,7 @@ function bitReader(u) { let i = 0; return { get(bits) { let v = 0; for (let k = 
 const strOf = z => (z + 0.6) / 2.6 * 7, zOf = s => s / 7 * 2.6 - 0.6;
 function packSession(tl) {
   const w = bitWriter(), ep = tl.epochs.filter(e => e.t < tl.window).slice(0, 127);
-  w.put(2, 8); w.put(tl.window * 2, 8); w.put(ep.length, 7);
+  w.put(3, 8); w.put(tl.window * 2, 8); w.put(Math.round(S.thr * 100), 7); w.put(ep.length, 7);
   let prev = null;
   for (const e of ep) {
     if (prev == null) w.put(e.t * 2, BITS.t); else w.put((e.t - prev) * 4 - 1, BITS.dt); // the gap to the last epoch, in quarter seconds
@@ -1365,8 +1367,9 @@ function packSession(tl) {
 }
 function unpackSession(u) {
   const r = bitReader(u);
-  if (r.get(8) !== 2) throw new Error("version");
+  const ver = r.get(8); if (ver !== 2 && ver !== 3) throw new Error("version");
   const tl = { epochs: [], motifs: [], flowers: [], cur: null, window: r.get(8) / 2, final: true, t0: 0, focusLine: [], focusSec: 0 };
+  tl.thr = ver === 3 ? r.get(7) / 100 : 0.6;
   let t = null;
   for (let n = r.get(7); n > 0; n--) {
     t = t == null ? r.get(BITS.t) / 2 : t + (r.get(BITS.dt) + 1) / 4;
@@ -1548,7 +1551,7 @@ function drawFocusStrip(tl, T) {
     c.fillStyle = "rgba(47,122,98,.2)"; c.fill(area);
     c.strokeStyle = "#2F7A62"; c.lineWidth = 1.5 * d; c.lineJoin = "round"; c.stroke(line);
   }
-  c.setLineDash([4 * d, 4 * d]); c.strokeStyle = "#A9553E"; c.lineWidth = 1.1 * d; c.beginPath(); c.moveTo(0, y(S.thr)); c.lineTo(w, y(S.thr)); c.stroke(); c.setLineDash([]);
+  c.setLineDash([4 * d, 4 * d]); c.strokeStyle = "#A9553E"; c.lineWidth = 1.1 * d; c.beginPath(); c.moveTo(0, y(tl.thr ?? S.thr)); c.lineTo(w, y(tl.thr ?? S.thr)); c.stroke(); c.setLineDash([]);
 }
 // the chart is always drawn from the packed session, so the one on screen and the one on a phone are the same picture
 function showResult(fromLink) {
@@ -1839,7 +1842,7 @@ function join(r) {
     if (!c || c.id === lastCmd) return;
     lastCmd = c.id; onCmd(c);
   });
-  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); });
+  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune); });
   roomRef.child("control").on("value", s => { ctlOnline = s.exists(); updateRoomLine(); });
   updateRoomLine();
   setInterval(tick, 250);
@@ -1887,6 +1890,14 @@ function endSession(reason) {
   pushState(true);
 }
 
+/* sensitivity from the control page, kept within sensible bounds */
+const TUNE_RANGE = { thr: [0.2, 0.9], bloom: [4, 40], grace: [0, 12], unwind: [1, 20], sustain: [1, 10], next: [0, 6] };
+function applyTune(tu) {
+  for (const k in TUNE_RANGE) {
+    const v = tu && typeof tu[k] === "number" ? tu[k] : S_DEFAULT[k], [lo, hi] = TUNE_RANGE[k];
+    S[k] = Math.min(hi, Math.max(lo, v));
+  }
+}
 function applyBell() {
   if (inSession() && bellWanted && keepCtx && !audio.bell) {
     if (keepCtx.state === "suspended" && keepCtx.resume) keepCtx.resume();
@@ -1907,6 +1918,8 @@ function pushState() {
   roomRef.child("display").set({
     stage, i: instrI, t: Math.round(tlNow() * 10) / 10, f: Math.round(f * 100) / 100, n: E.n, rec: TL.epochs.length,
     fi, p: Math.round(p * 1000) / 1000, ph: phase, fr: frames,
+    st: Math.round(sessionT * 10) / 10, sc: E.raw == null || E.n < CALIB ? -1 : Math.round(E.raw * 100) / 100, fs: Math.round(TL.focusSec * 10) / 10,
+    mo: TL.motifs.length, mb: TL.motifs.length ? TL.motifs[TL.motifs.length - 1].band : "", bl: blooms,
     sid, res, key: savedKey, why, audio: keepCtx ? keepCtx.state : "locked", at: FB.TS
   }).catch(() => {});
 }
@@ -1995,7 +2008,7 @@ function mirrorFrame(dt) {
 resetEngine(); resetTL(); resetFlower();
 demoStart();
 requestAnimationFrame(frame);
-if (FAST) window.__fs = { get stage() { return stage; }, get E() { return E; }, get TL() { return TL; }, get chart() { return chart; }, get f() { return f; }, get src() { return src; }, mu, decodeMusePacket, museEpoch, get res() { return res; }, get savedKey() { return savedKey; }, get sid() { return sid; } };
+if (FAST) window.__fs = { get stage() { return stage; }, get E() { return E; }, get TL() { return TL; }, get chart() { return chart; }, get f() { return f; }, get src() { return src; }, mu, decodeMusePacket, museEpoch, get S() { return S; }, get res() { return res; }, get savedKey() { return savedKey; }, get sid() { return sid; } };
 })();
 </script>
 </body>

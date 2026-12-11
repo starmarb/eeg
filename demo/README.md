@@ -25,6 +25,10 @@ The values in `firebase-config.js` are meant to be public. The rules protect the
 4. Put the headset on the visitor. The four sensors turn green when they touch the skin well. **Start** turns on once all four have been good for three seconds. **Start anyway** is there for when one sensor will not settle.
 5. The iPad runs the baseline instructions, then the 60 second recording, then shows the chart and its QR code. Click **Next visitor** to return the iPad to the start screen.
 
+While a session runs, the Session card shows a small live copy of the iPad screen, how many frames a second the iPad is drawing, and what the drawing is doing. The Brainwaves panel shows focus against the threshold, each second's score, blinks, jaw or muscle tension, movement, motifs and flowers, and each band's share of the signal. Hover it to read any moment.
+
+**Drawing sensitivity** changes how easily the drawing responds, and the iPad follows at once. The demo starts more forgiving than the online version, with a threshold of 0.50, 16 seconds of focus per flower, 4 seconds before a dip counts, 6 seconds to unwind and 4 seconds to earn a motif. The threshold used is stored with each chart, so a phone draws the same dashed line.
+
 **Stop** ends a session early. Nothing is saved for a session that is stopped, cut short by the headset disconnecting, or missing more than six seconds of signal. A saved recording is listed under **Saved recordings** on the control page, with a link to open it.
 
 The room code is remembered on both devices, so reloading either page reconnects them. **New room** on the pairing screen makes a fresh code.

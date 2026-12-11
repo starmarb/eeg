@@ -92,7 +92,24 @@ details input{width:5em;font:400 .9rem var(--f-mono);padding:5px 6px;border:1px 
 .keys{display:flex;flex-wrap:wrap;gap:6px 16px;font:400 .82rem/1.3 var(--f-mono);color:var(--sumi2)}
 .keys span{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .keys i{width:16px;height:3px;border-radius:2px;display:inline-block}
-#waves{width:100%;height:320px;display:block}
+.c-session{grid-row:span 2}
+.readout{font:400 .92rem/1.4 var(--f-mono);font-variant-numeric:tabular-nums;color:var(--sumi);min-height:1.4em}
+.bw{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:20px;align-items:start}
+@media (max-width:1100px){.bw{grid-template-columns:minmax(0,1fr)}}
+.plot{position:relative}
+#waves{width:100%;height:480px;display:block;cursor:crosshair}
+.tip{position:absolute;pointer-events:none;background:rgba(247,242,231,.96);box-shadow:0 2px 10px rgba(60,48,28,.2);padding:8px 10px;font:400 .78rem/1.5 var(--f-mono);white-space:nowrap;border-radius:3px}
+.log h3{margin:0 0 4px}
+.evlog{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;max-height:430px;overflow-y:auto;font-size:.86rem}
+.evlog li{display:grid;grid-template-columns:auto 9px minmax(0,1fr);gap:8px;align-items:center}
+.evlog .mono{font-size:.78rem;color:var(--sumi2)}
+.evlog i{width:9px;height:9px;border-radius:50%}
+.tunes{display:grid;gap:14px}
+.tune{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:2px 12px;align-items:center}
+.tune label{font-size:.95rem}
+.tune input{grid-column:1;width:100%;accent-color:var(--green)}
+.tune output{grid-column:2;grid-row:2;font:400 .9rem var(--f-mono);text-align:right}
+.tune p{grid-column:1/-1;font-size:.8rem;color:var(--sumi2)}
 .fine{font-size:.85rem;color:var(--sumi2);line-height:1.5}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0}
 .stats div{display:grid;gap:2px}
@@ -102,6 +119,7 @@ details input{width:5em;font:400 .9rem var(--f-mono);padding:5px 6px;border:1px 
 .toggle input{width:18px;height:18px;accent-color:var(--green)}
 .result{border-left:3px solid var(--green);padding:4px 0 4px 12px;font-size:.98rem}
 .result.warn{border-color:var(--red)}
+.result a{color:var(--green2)}
 .saved{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.9rem}
 .saved li{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
 .saved .meta{min-width:12ch}
@@ -162,7 +180,7 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
     </details>
   </section>
 
-  <section class="card" aria-labelledby="ssTitle">
+  <section class="card c-session" aria-labelledby="ssTitle">
     <h2 id="ssTitle">Session</h2>
     <div class="mirror" id="mirrorBox"><iframe id="mirror" title="A live copy of the iPad screen" tabindex="-1"></iframe><p class="mirror-off" id="mirrorOff">The iPad is not connected.</p></div>
     <p class="beat" id="beat"><i class="dot" id="beatDot"></i><span id="beatText">Waiting for the iPad</span></p>
@@ -185,10 +203,25 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
     <ol class="saved" id="savedList"></ol>
     <p class="empty" id="savedEmpty">Complete recordings will appear here.</p>
   </section>
+  <section class="card" aria-labelledby="tuTitle">
+    <h2 id="tuTitle">Drawing sensitivity</h2>
+    <p class="fine">Changes reach the iPad at once, even during a session.</p>
+    <div class="tunes" id="tuneRows"></div>
+    <div><button class="btn quiet" id="tuneReset" type="button">Back to the demo defaults</button></div>
+  </section>
+
   <section class="card wide" aria-labelledby="bwTitle">
     <div class="whead"><h2 id="bwTitle">Brainwaves</h2><div class="keys" id="bandKeys"></div></div>
-    <canvas id="waves" role="img" aria-label="The last minute of focus and of each brainwave band"></canvas>
-    <p class="fine">The top strip is the focus measured on the iPad, against the dashed threshold. Its shading shows what the drawing was doing. The lines below are each band's share of the signal, one point a second, from what this computer sends to the iPad.</p>
+    <p class="readout" id="readout"></p>
+    <div class="bw">
+      <div class="plot"><canvas id="waves" role="img" aria-label="Focus, activity and each brainwave band over time"></canvas><div class="tip" id="tip" hidden></div></div>
+      <aside class="log" aria-labelledby="logTitle">
+        <h3 id="logTitle">Activity</h3>
+        <p class="meta" id="evCounts"></p>
+        <ol class="evlog" id="evLog"></ol>
+      </aside>
+    </div>
+    <p class="fine">The black line is the focus the drawing follows, smoothed from each second's score (the dots), against the dashed threshold. Shading shows what the drawing was doing, green while drawing, ochre while a dip is forgiven and red while it pulls back. Blinks, jaw or muscle tension and movement come straight from the headset on this computer. Focus changes, motifs and flowers are reported by the iPad. Hover the chart to read any moment.</p>
   </section>
 </main>
 
@@ -213,8 +246,8 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
 const $ = s => document.querySelector(s);
 const TAU = Math.PI * 2;
 const FAST = /[?&]fast\b/.test(location.search); // testing: one epoch every 83 ms, to match the display's fast clock
-const S = { thr: 0.6, bloom: 24, next: 3, grace: 2, unwind: 3, sustain: 6 };
-const S_THR = S.thr;
+const S = { thr: 0.5, bloom: 16, next: 2, grace: 4, unwind: 6, sustain: 4 }; // the demo's defaults; the control page can change them live
+const S_DEFAULT = { ...S };
 const BANDS = ["delta", "theta", "alpha", "beta", "gamma"];
 const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
@@ -456,13 +489,224 @@ let okSince = 0;            // when all four sensors last became good
 const NAMES = MUSE.names, WHERE = ["left ear", "left forehead", "right forehead", "right ear"], ORDER = [0, 1, 2, 3];
 const qual = NAMES.map(() => ({ k: "none", sd: null }));
 const TH = { good: +store.get("meditate-th-good") || 20, fair: +store.get("meditate-th-fair") || 50 };
-/* the last minute of signal, one entry per epoch, for the Brainwaves panel; k counts epochs since the page opened */
-let K = 0, lastTickAt = performance.now();
-const WIN = 60, waves = [], foci = [], marks = [];
+/* ================= the timeline: focus, activity and brainwaves, on one time axis =================
+   Times are seconds of signal since this page opened (twelve times faster in the test mode), so the computer's own
+   measurements and the iPad's reports line up. During a session the axis starts at Start; otherwise it shows the last minute. */
+const SPEED = FAST ? 12 : 1, T0 = performance.now();
+const ctNow = () => (performance.now() - T0) / 1000 * SPEED;
 const BCOL = { delta: "#8f412e", theta: "#2f9a63", alpha: "#3d62cf", beta: "#d8462a", gamma: "#c99a12" };
 const BSYM = { delta: "δ Delta", theta: "θ Theta", alpha: "α Alpha", beta: "β Beta", gamma: "γ Gamma" };
-const kNow = () => K + Math.min(1, (performance.now() - lastTickAt) / (FAST ? 83 : 1000));
-let beat = { fr: null, at: 0, fps: 0, seen: 0 }, lastStage = "";
+const TLX = { waves: [], foci: [], scores: [], events: [], marks: [], start: null };
+const ROWS = [["blink", "Blinks"], ["muscle", "Jaw or muscle"], ["move", "Movement"], ["focus", "Focus"], ["motif", "Motifs"], ["flower", "Flowers"]];
+const EVCOL = { blink: "#3d62cf", muscle: "#8f412e", move: "#6B6355", drop: "#A9553E", up: "#2F7A62", dip: "#B5832A", unwind: "#A9553E", motif: "#2A2620", flower: "#2F7A62" };
+const KEEP = 400; // seconds of history
+function prune() { const lim = ctNow() - KEEP; for (const k of ["waves", "foci", "scores", "events", "marks"]) { const a = TLX[k]; while (a.length && a[0].t < lim) a.shift(); } }
+
+/* ---------- activity ---------- */
+const det = { blink: 0, muscle: 0, emg: [], dropped: false, prev: null };
+function addEvent(kind, label, extra) {
+  const e = Object.assign({ t: ctNow(), kind, label }, extra || {});
+  TLX.events.push(e); logEvent(e);
+}
+// blinks show on both forehead sensors at once as a large swing the same way; jaw and muscle tension as a burst of fast activity behind the ears
+function scanActivity() {
+  if (mode !== "muse") return;
+  const now = performance.now();
+  if (now - mu.last > 1500) { if (!det.dropped && mu.last) { det.dropped = true; addEvent("drop", "Signal dropped"); } return; }
+  if (det.dropped) { det.dropped = false; addEvent("drop", "Signal back"); }
+  const a7 = mu.buf[1], a8 = mu.buf[2];
+  if (a7.length < 512 || a8.length < 512) return;
+  const w7 = a7.slice(-512), w8 = a8.slice(-512), m7 = median(w7), m8 = median(w8);
+  const s7 = 1.4826 * median(w7.map(v => Math.abs(v - m7))), s8 = 1.4826 * median(w8.map(v => Math.abs(v - m8)));
+  let p7 = 0, p8 = 0;
+  for (let i = 448; i < 512; i++) { const x = w7[i] - m7, y = w8[i] - m8; if (Math.abs(x) > Math.abs(p7)) p7 = x; if (Math.abs(y) > Math.abs(p8)) p8 = y; }
+  const lim7 = Math.max(55, 4 * s7), lim8 = Math.max(55, 4 * s8);
+  if (Math.abs(p7) > lim7 && Math.abs(p8) > lim8 && Math.sign(p7) === Math.sign(p8) && now - det.blink > 450) { det.blink = now; addEvent("blink", "Blink"); }
+  let e = 0, cnt = 0;
+  for (const c of [0, 3]) { const a = mu.buf[c]; if (a.length < 65) continue; for (let i = a.length - 64; i < a.length; i++) { const dd = a[i] - a[i - 1]; e += dd * dd; cnt++; } }
+  if (cnt) {
+    e = Math.sqrt(e / cnt); det.emg.push(e); if (det.emg.length > 100) det.emg.shift();
+    const base = det.emg.length >= 20 ? median(det.emg) : null;
+    if (base != null && e > Math.max(12, 3.5 * base) && now - det.muscle > 1500) { det.muscle = now; addEvent("muscle", "Jaw or muscle tension"); }
+  }
+}
+setInterval(scanActivity, 100);
+// what the iPad reports: focus crossing the threshold, motifs earned, flowers finished
+function iPadEvents(d) {
+  const p = det.prev; det.prev = d;
+  if (!p || !sid || d.sid !== sid || p.sid !== sid) return;
+  if (d.stage === "record") {
+    if (d.ph === "drawing" && p.ph !== "drawing" && p.ph !== "bloom") addEvent("up", "Focus above threshold, drawing");
+    else if (d.ph === "grace" && p.ph === "drawing") addEvent("dip", "Focus dipped, drawing waits");
+    else if (d.ph === "unwinding" && p.ph !== "unwinding") addEvent("unwind", "Focus lost, drawing pulls back");
+  }
+  if ((d.mo || 0) > (p.mo || 0) && d.mb) addEvent("motif", `${BSYM[d.mb] || d.mb} stayed raised, motif earned`, { band: d.mb });
+  if ((d.bl || 0) > (p.bl || 0)) addEvent("flower", "Flower complete");
+}
+function rowOf(e) { return e.kind === "drop" ? "move" : e.kind === "up" || e.kind === "dip" || e.kind === "unwind" ? "focus" : e.kind; }
+
+/* ---------- the event log ---------- */
+const evLog = $("#evLog");
+const fmtT = t => { const s = Math.max(0, Math.floor(t)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const stamp = t => TLX.start != null && t >= TLX.start ? fmtT(t - TLX.start) : new Date(performance.timeOrigin + T0 + (t / SPEED) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+function logEvent(e) {
+  const li = document.createElement("li"), tm = document.createElement("span"), dot = document.createElement("i"), tx = document.createElement("span");
+  tm.className = "mono"; tm.textContent = stamp(e.t);
+  dot.style.background = e.band ? BCOL[e.band] : EVCOL[e.kind]; tx.textContent = e.label;
+  li.append(tm, dot, tx); evLog.prepend(li);
+  while (evLog.children.length > 60) evLog.lastChild.remove();
+  renderCounts();
+}
+function renderCounts() {
+  const from = TLX.start != null ? TLX.start : ctNow() - 60, ev = TLX.events.filter(e => e.t >= from);
+  const n = k => ev.filter(e => e.kind === k).length, pl = (k, one, many) => `${n(k)} ${n(k) === 1 ? one : many}`;
+  $("#evCounts").textContent = `${TLX.start != null ? "This session" : "Last minute"} · ${pl("blink", "blink", "blinks")} · ${pl("muscle", "jaw or muscle", "jaw or muscle")} · ${pl("move", "movement", "movements")} · ${pl("motif", "motif", "motifs")} · ${pl("flower", "flower", "flowers")}`;
+}
+
+/* ---------- the readout above the chart ---------- */
+function renderReadout() {
+  const d = disp, mine = d && sid && d.sid === sid, live = mine && (d.stage === "baseline" || d.stage === "record");
+  let txt;
+  if (!live) txt = TLX.start != null ? "Session over. Hover the chart to read any moment." : "Brainwaves and activity are live. Focus appears once a session starts.";
+  else if (typeof d.sc !== "number" || d.sc < 0) txt = "Learning this visitor's resting signal. Focus appears after 15 seconds.";
+  else {
+    const above = d.f >= TUNE.thr;
+    txt = `Focus ${d.f.toFixed(2)} · this second's score ${d.sc.toFixed(2)} · threshold ${TUNE.thr.toFixed(2)} · ${above ? "above" : "below"}`;
+    if (d.stage === "record") txt += ` · focused for ${Math.round(d.fs || 0)} s of the recording`;
+  }
+  $("#readout").textContent = txt;
+}
+
+/* ---------- the chart ---------- */
+const wavesCv = $("#waves"), tip = $("#tip");
+let hoverX = null;
+wavesCv.addEventListener("mousemove", e => { const r = wavesCv.getBoundingClientRect(); hoverX = e.clientX - r.left; });
+wavesCv.addEventListener("mouseleave", () => { hoverX = null; tip.hidden = true; });
+function windowNow() {
+  const now = ctNow();
+  if (TLX.start != null) { // a finished session stays put instead of shrinking as time goes on
+    const end = TLX.marks.filter(m => m.t >= TLX.start && (m.label === "End" || m.label === "Stopped")).pop();
+    return { a: TLX.start - 1, b: Math.max(TLX.start + 95, end ? end.t + 6 : now + 3), rel: TLX.start };
+  }
+  return { a: now - 60, b: now, rel: null };
+}
+const nearest = (arr, t, maxGap) => { let best = null, bd = maxGap; for (const x of arr) { const dd = Math.abs(x.t - t); if (dd <= bd) { bd = dd; best = x; } } return best; };
+function drawWaves() {
+  const cv = wavesCv, r = cv.getBoundingClientRect(); if (r.width < 4) return;
+  const d = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
+  const { a, b, rel } = windowNow(), L = 112 * d, R = w - 10 * d, x = t => L + (t - a) / (b - a) * (R - L), tAt = X => a + (X - L) / (R - L) * (b - a);
+  const fTop = 24 * d, fBot = fTop + Math.round(h * 0.34), aTop = fBot + 30 * d, rowH = 16 * d, aBot = aTop + ROWS.length * rowH, bTop = aBot + 34 * d, bBot = h - 28 * d;
+  const fy = v => fBot - Math.max(0, Math.min(1, v)) * (fBot - fTop);
+  const vis = TLX.waves.filter(e => e.t >= a - 2 && e.t <= b + 2);
+  const peak = vis.reduce((m, e) => Math.max(m, ...BANDS.map(k => e.rel[k])), 0), BMAX = Math.min(1, Math.max(0.4, Math.ceil(peak / 0.2) * 0.2));
+  const by = v => bBot - Math.min(BMAX, v) / BMAX * (bBot - bTop);
+  const mono = px => `${px * d}px "IBM Plex Mono", ui-monospace, monospace`;
+  g.font = mono(11); g.textBaseline = "middle";
+  // time grid: a line every five seconds, labelled every ten
+  const step = 5, first = Math.ceil((rel != null ? a - rel : a - b) / step) * step;
+  for (let s = first; ; s += step) {
+    const t = rel != null ? rel + s : b + s; if (t > b) break;
+    const X = Math.round(x(t)) + .5, major = s % 10 === 0;
+    g.strokeStyle = major ? "rgba(42,38,32,.12)" : "rgba(42,38,32,.05)"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(X, fTop); g.lineTo(X, bBot); g.stroke();
+    if (major) { g.fillStyle = "#6B6355"; g.textAlign = "center"; g.fillText(rel != null ? fmtT(s) : s === 0 ? "now" : `${s} s`, X, bBot + 14 * d); }
+  }
+  g.textAlign = "start";
+  // session stages behind the focus plot
+  const mk = TLX.marks.filter(m => TLX.start != null && m.t >= TLX.start - 0.5);
+  for (let i = 0; i < mk.length; i++) {
+    const m = mk[i], nx = mk[i + 1], x0 = Math.max(L, x(m.t)), x1 = Math.min(R, x(nx ? nx.t : (m.label === "End" || m.label === "Stopped" ? m.t : ctNow())));
+    if (m.label === "Baseline" && x1 > x0) { g.fillStyle = "rgba(42,38,32,.05)"; g.fillRect(x0, fTop, x1 - x0, fBot - fTop); }
+    const X = Math.round(x(m.t)) + .5; if (X < L || X > R) continue;
+    g.strokeStyle = "rgba(42,38,32,.5)"; g.beginPath(); g.moveTo(X, fTop - 6 * d); g.lineTo(X, bBot); g.stroke();
+    g.fillStyle = "#2A2620"; g.fillText(m.label, Math.min(X + 4 * d, R - g.measureText(m.label).width), fTop - 12 * d);
+  }
+  // what the drawing was doing
+  const SH = { drawing: "rgba(47,122,98,.2)", grace: "rgba(181,131,42,.24)", unwinding: "rgba(169,85,62,.17)", bloom: "rgba(47,122,98,.36)" };
+  const fo = TLX.foci;
+  for (let i = 0; i < fo.length; i++) {
+    const p = fo[i], q = fo[i + 1], col = p.stage === "record" && SH[p.ph]; if (!col) continue;
+    const x0 = Math.max(L, x(p.t)), x1 = Math.min(R, x(q && q.t - p.t < 2 * SPEED ? q.t : p.t + 0.3 * SPEED)); if (x1 <= x0) continue;
+    g.fillStyle = col; g.fillRect(x0, fTop, x1 - x0, fBot - fTop);
+  }
+  // axes
+  g.fillStyle = "#2A2620"; g.font = mono(11); g.fillText("Focus", 0, fTop + 6 * d); g.fillText("Band share", 0, bTop + 6 * d);
+  g.fillStyle = "#6B6355";
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) { g.strokeStyle = "rgba(42,38,32,.1)"; g.beginPath(); g.moveTo(L, Math.round(fy(v)) + .5); g.lineTo(R, Math.round(fy(v)) + .5); g.stroke(); g.textAlign = "right"; g.fillText(v.toFixed(2), L - 6 * d, fy(v)); }
+  for (let v = 0; v <= BMAX + 1e-9; v += 0.2) { g.strokeStyle = "rgba(42,38,32,.1)"; g.beginPath(); g.moveTo(L, Math.round(by(v)) + .5); g.lineTo(R, Math.round(by(v)) + .5); g.stroke(); g.fillText(`${Math.round(v * 100)}%`, L - 6 * d, by(v)); }
+  ROWS.forEach(([, label], i) => { const Y = aTop + i * rowH + rowH / 2; g.fillText(label, L - 6 * d, Y); g.strokeStyle = "rgba(42,38,32,.07)"; g.beginPath(); g.moveTo(L, Math.round(Y) + .5); g.lineTo(R, Math.round(Y) + .5); g.stroke(); });
+  g.textAlign = "start"; g.fillStyle = "#2A2620"; g.fillText("Activity", 0, aTop - 12 * d);
+  g.save(); g.beginPath(); g.rect(L, 0, R - L, h); g.clip();
+  // threshold, each second's score, and the focus the drawing follows
+  g.setLineDash([5 * d, 4 * d]); g.strokeStyle = "#A9553E"; g.lineWidth = 1.2 * d; g.beginPath(); g.moveTo(L, fy(TUNE.thr)); g.lineTo(R, fy(TUNE.thr)); g.stroke(); g.setLineDash([]);
+  g.fillStyle = "rgba(42,38,32,.42)";
+  for (const s of TLX.scores) { if (s.t < a || s.t > b) continue; g.beginPath(); g.arc(x(s.t), fy(s.v), 2.4 * d, 0, TAU); g.fill(); }
+  g.strokeStyle = "#2A2620"; g.lineWidth = 2 * d; g.lineJoin = "round"; g.beginPath();
+  let on = false; for (let i = 0; i < fo.length; i++) { const p = fo[i]; if (i && p.t - fo[i - 1].t > 2 * SPEED) on = false; on ? g.lineTo(x(p.t), fy(p.f)) : g.moveTo(x(p.t), fy(p.f)); on = true; }
+  g.stroke();
+  // activity marks
+  for (const e of TLX.events) {
+    if (e.t < a || e.t > b) continue;
+    const i = ROWS.findIndex(([k]) => k === rowOf(e)); if (i < 0) continue;
+    const X = x(e.t), Y = aTop + i * rowH + rowH / 2; g.fillStyle = e.band ? BCOL[e.band] : EVCOL[e.kind];
+    if (e.kind === "up" || e.kind === "dip" || e.kind === "unwind") { const s = 5 * d, dir = e.kind === "up" ? -1 : 1; g.beginPath(); g.moveTo(X - s, Y - dir * s * .6); g.lineTo(X + s, Y - dir * s * .6); g.lineTo(X, Y + dir * s * .7); g.closePath(); g.fill(); }
+    else if (e.kind === "flower") { g.beginPath(); g.arc(X, Y, 4.5 * d, 0, TAU); g.fill(); }
+    else g.fillRect(X - 1.5 * d, Y - 5.5 * d, 3 * d, 11 * d);
+  }
+  // each band's share
+  for (const k of BANDS) {
+    g.strokeStyle = BCOL[k]; g.lineWidth = 1.7 * d; g.beginPath(); let st = false, prev = null;
+    for (const e of vis) { if (prev && e.t - prev.t > 3 * SPEED) st = false; st ? g.lineTo(x(e.t), by(e.rel[k])) : g.moveTo(x(e.t), by(e.rel[k])); st = true; prev = e; }
+    g.stroke();
+  }
+  g.restore();
+  if (!TLX.waves.length) { g.fillStyle = "#6B6355"; g.textAlign = "center"; g.fillText("Connect the headset or use the simulated signal to see brainwaves.", (L + R) / 2, (bTop + bBot) / 2); g.textAlign = "start"; }
+  // hover: a line through every plot, and the numbers at that moment
+  if (hoverX != null && hoverX * d >= L && hoverX * d <= R) {
+    const t = tAt(hoverX * d), X = Math.round(hoverX * d) + .5;
+    g.strokeStyle = "rgba(42,38,32,.7)"; g.lineWidth = 1; g.beginPath(); g.moveTo(X, fTop); g.lineTo(X, bBot); g.stroke();
+    const fv = nearest(fo, t, 1 * SPEED), sv = nearest(TLX.scores, t, 0.8 * SPEED), wv = nearest(TLX.waves, t, 1 * SPEED), ev = TLX.events.filter(e => Math.abs(e.t - t) <= 0.75 * SPEED);
+    const PHW = { rest: "not drawing", drawing: "drawing", grace: "holding", unwinding: "unwinding", bloom: "flower complete" };
+    const lines = [`<b>${rel != null ? fmtT(t - rel) : stamp(t)}</b>`];
+    if (fv) lines.push(`Focus ${fv.f.toFixed(2)}${fv.stage === "record" ? `, ${PHW[fv.ph] || fv.ph}` : ""}`);
+    if (sv) lines.push(`Score this second ${sv.v.toFixed(2)}`);
+    if (wv) lines.push(BANDS.map(k => `${BSYM[k].split(" ")[0]} ${Math.round(wv.rel[k] * 100)}%`).join("  "));
+    for (const e of ev) lines.push(escapeHtml(e.label));
+    tip.innerHTML = lines.join("<br>"); tip.hidden = false;
+    const box = cv.parentElement.getBoundingClientRect(), tw = tip.offsetWidth;
+    tip.style.left = `${Math.min(box.width - tw - 4, Math.max(4, hoverX + 14))}px`; tip.style.top = `${fTop / d + 4}px`;
+  }
+}
+function renderKeys(relv) {
+  $("#bandKeys").innerHTML = BANDS.map(k => `<span><i style="background:${BCOL[k]}"></i>${BSYM[k]} ${relv ? Math.round(relv[k] * 100) : "–"}%</span>`).join("");
+}
+
+/* ================= drawing sensitivity, sent to the iPad ================= */
+const TUNE_FIELDS = [
+  ["thr", "Focus threshold", 0.2, 0.9, 0.05, v => v.toFixed(2), "Lower lets the drawing start more easily."],
+  ["bloom", "Seconds of focus per flower", 4, 40, 1, v => `${v} s`, "Fewer seconds draws faster."],
+  ["grace", "Seconds a dip is forgiven", 0, 12, 0.5, v => `${v} s`, "The drawing waits this long before pulling back."],
+  ["unwind", "Seconds to unwind a whole flower", 1, 20, 1, v => `${v} s`, "More seconds keeps the drawing on screen longer."],
+  ["sustain", "Seconds to earn a band's motif", 1, 10, 1, v => `${v} s`, "How long a band must stay raised to appear on the chart."]
+];
+let TUNE = { ...S_DEFAULT };
+try { Object.assign(TUNE, JSON.parse(store.get("meditate-tune") || "{}")); } catch (e) {}
+$("#tuneRows").innerHTML = TUNE_FIELDS.map(([k, label, lo, hi, st, , help]) => `<div class="tune"><label for="tu-${k}">${label}</label><input type="range" id="tu-${k}" min="${lo}" max="${hi}" step="${st}"><output id="tv-${k}"></output><p>${help}</p></div>`).join("");
+function showTune() { for (const [k, , , , , f] of TUNE_FIELDS) { $("#tu-" + k).value = TUNE[k]; $("#tv-" + k).textContent = f(+TUNE[k]); } }
+function sendTune() { store.set("meditate-tune", JSON.stringify(TUNE)); if (roomRef) roomRef.child("opts/tune").set(TUNE); }
+for (const [k, , , , , f] of TUNE_FIELDS) $("#tu-" + k).addEventListener("input", e => { TUNE[k] = +e.target.value; $("#tv-" + k).textContent = f(TUNE[k]); sendTune(); });
+$("#tuneReset").addEventListener("click", () => { TUNE = { ...S_DEFAULT }; showTune(); sendTune(); });
+showTune();
+let tuneSeen = false;
+function onOpts(o) { // the room's settings win, so two control pages never disagree; a fresh room gets this page's
+  if (o && o.tune) { TUNE = Object.assign({ ...S_DEFAULT }, o.tune); store.set("meditate-tune", JSON.stringify(TUNE)); showTune(); }
+  else if (!tuneSeen) sendTune();
+  tuneSeen = true;
+}
+
+let beat = { fr: null, at: 0, fps: 0, seen: 0, n: -1 }, lastStage = "";
 let saved = []; try { saved = JSON.parse(store.get("meditate-saved") || "[]"); } catch (e) { saved = []; }
 
 /* ================= sensor list ================= */
@@ -555,6 +799,7 @@ function start() {
   if (mode === "sim") { SIM.reg = "calm"; SIM.left = 4; SIM.queue = []; }
   roomRef.child("eps").remove();
   sendCmd("start", { src: mode });
+  TLX.start = ctNow(); det.prev = null; beat.n = -1; renderCounts();
   streaming = true; startedAt = performance.now();
   showResultBox("");
   render();
@@ -563,29 +808,34 @@ function stopStream() { streaming = false; render(); }
 $("#startBtn").addEventListener("click", start);
 $("#forceBtn").addEventListener("click", start);
 $("#stopBtn").addEventListener("click", () => { sendCmd("abort", { why: "stopped" }); stopStream(); showResultBox("Stopped. Nothing was saved."); });
-$("#nextBtn").addEventListener("click", () => { sendCmd("reset"); stopStream(); sid = ""; showResultBox(""); render(); });
+$("#nextBtn").addEventListener("click", () => { sendCmd("reset"); stopStream(); sid = ""; TLX.start = null; showResultBox(""); renderCounts(); render(); });
 $("#bellChk").addEventListener("change", e => { if (roomRef) roomRef.child("opts/bell").set(e.target.checked); render(); });
 
 if (roomRef) {
   FB.onConnected(on => { dbOnline = on; if (on) { roomRef.child("control").onDisconnect().remove(); roomRef.child("control").set({ at: FB.TS }); } render(); });
   roomRef.child("display").on("value", s => { disp = s.val(); onBeat(); onDisplay(); render(); });
-  roomRef.child("opts").on("value", s => { const o = s.val() || {}; $("#bellChk").checked = !!o.bell; render(); });
+  roomRef.child("opts").on("value", s => { const o = s.val() || {}; $("#bellChk").checked = !!o.bell; onOpts(o); render(); });
 }
 
 function onBeat() {
   const now = performance.now();
-  if (!disp) { beat = { fr: null, at: 0, fps: 0, seen: 0 }; lastStage = ""; return; }
+  if (!disp) { beat = { fr: null, at: 0, fps: 0, seen: 0, n: -1 }; lastStage = ""; det.prev = null; return; }
   if (typeof disp.fr === "number") {
     if (beat.fr != null && disp.fr > beat.fr && now > beat.at) { const fps = (disp.fr - beat.fr) / ((now - beat.at) / 1000); beat.fps = beat.fps ? beat.fps * 0.6 + fps * 0.4 : fps; }
     if (disp.fr !== beat.fr) { beat.fr = disp.fr; beat.at = now; }
   }
   beat.seen = now;
+  const mine = sid && disp.sid === sid, t = ctNow();
   if (disp.stage !== lastStage) {
     const label = { baseline: "Baseline", record: "Recording", painting: "End", intro: lastStage === "baseline" || lastStage === "record" ? "Stopped" : "" }[disp.stage];
-    if (label && sid && disp.sid === sid) marks.push({ k: kNow(), label });
+    if (label && mine) TLX.marks.push({ t, label });
     lastStage = disp.stage;
   }
-  if (disp.stage === "record" && sid && disp.sid === sid && typeof disp.f === "number") foci.push({ k: kNow(), f: disp.f, ph: disp.ph || "rest" });
+  if (mine && (disp.stage === "baseline" || disp.stage === "record") && typeof disp.sc === "number" && disp.sc >= 0) {
+    TLX.foci.push({ t, f: disp.f, ph: disp.ph || "rest", stage: disp.stage });
+    if (disp.n !== beat.n) { beat.n = disp.n; TLX.scores.push({ t, v: disp.sc }); }
+  }
+  iPadEvents(disp);
 }
 function onDisplay() {
   if (!disp || !sid || disp.sid !== sid) return;
@@ -630,12 +880,9 @@ ticker.onmessage = () => {
   if (mode === "sim") ep = simEpoch();
   else if (mode === "muse" && performance.now() - mu.last <= 1500) ep = museEpoch(); // the headset went quiet: send nothing rather than the same samples again
   if (ep) {
-    K++; lastTickAt = performance.now();
-    waves.push({ k: K, rel: ep.rel, art: ep.artifact });
-    while (waves.length && waves[0].k < K - WIN - 2) waves.shift();
-    while (foci.length && foci[0].k < K - WIN - 2) foci.shift();
-    while (marks.length && marks[0].k < K - WIN - 2) marks.shift();
-    renderKeys(ep.rel);
+    const t = ctNow(); TLX.waves.push({ t, rel: ep.rel, art: ep.artifact });
+    if (ep.artifact) { const last = TLX.events.filter(e => e.kind === "move").pop(); if (!last || t - last.t > 2 * SPEED) addEvent("move", mode === "sim" ? "Movement or noise (simulated)" : "Movement or noise"); }
+    prune(); renderKeys(ep.rel);
   }
   if (!streaming || !roomRef) return;
   if (acked && disp && disp.sid === sid && !(disp.stage === "baseline" || disp.stage === "record")) { stopStream(); return; }
@@ -691,6 +938,7 @@ function render() {
   $("#beatDot").className = "dot" + (online ? stalled ? " warn" : " on" : "");
   $("#beatText").textContent = !online ? "Waiting for the iPad" : stalled ? `No update from the iPad for ${Math.round(quiet)} s` : (st === "baseline" || st === "record") && beat.fps ? `iPad drawing at ${Math.round(beat.fps)} frames a second` : "iPad connected and idle";
   $("#mirrorOff").hidden = online;
+  renderReadout();
   const t = online && (st === "record" || st === "painting" || st === "result") && mine ? Math.min(60, disp.t || 0) : 0;
   $("#timeFill").style.width = `${t / 60 * 100}%`; $("#timeText").textContent = `${fmt(t)} of 1:00`;
   $("#stSent").textContent = sid ? sent : 0;
@@ -701,49 +949,6 @@ function render() {
   $("#audioHint").hidden = !($("#bellChk").checked && online && disp.audio !== "running");
 }
 const escapeHtml = x => String(x).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-function renderKeys(rel) {
-  $("#bandKeys").innerHTML = BANDS.map(b => `<span><i style="background:${BCOL[b]}"></i>${BSYM[b]} ${rel ? Math.round(rel[b] * 100) : "–"}%</span>`).join("");
-}
-function drawWaves() {
-  const cv = $("#waves"), r = cv.getBoundingClientRect(); if (r.width < 4) return;
-  const d = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * d), h = Math.round(r.height * d);
-  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  const g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
-  const L = 44 * d, R = w - 8 * d, end = kNow(), start = end - WIN, x = k => L + (k - start) / WIN * (R - L);
-  const fTop = 28 * d, fBot = h * 0.34, bTop = h * 0.34 + 40 * d, bBot = h - 22 * d;
-  const peak = waves.reduce((m, e) => Math.max(m, ...BANDS.map(b => e.rel[b])), 0), BMAX = Math.min(1, Math.max(0.4, Math.ceil(peak / 0.2) * 0.2));
-  const fy = v => fBot - v * (fBot - fTop), by = v => bBot - Math.min(BMAX, v) / BMAX * (bBot - bTop);
-  g.font = `${11 * d}px "IBM Plex Mono", ui-monospace, monospace`; g.textBaseline = "middle"; g.fillStyle = "#6B6355";
-  g.fillStyle = "#2A2620"; g.fillText("Focus", 0, fTop - 18 * d); g.fillText("Band share", 0, bTop - 20 * d); g.fillStyle = "#6B6355";
-  g.strokeStyle = "rgba(42,38,32,.14)"; g.lineWidth = 1;
-  for (const v of [0, 0.5, 1]) { g.beginPath(); g.moveTo(L, Math.round(fy(v)) + .5); g.lineTo(R, Math.round(fy(v)) + .5); g.stroke(); g.fillText(v.toFixed(1), 6 * d, fy(v)); }
-  for (let v = 0; v <= BMAX + 1e-9; v += 0.2) { g.beginPath(); g.moveTo(L, Math.round(by(v)) + .5); g.lineTo(R, Math.round(by(v)) + .5); g.stroke(); g.fillText(`${Math.round(v * 100)}%`, 6 * d, by(v)); }
-  // what the drawing was doing, as shading behind the focus line
-  const SH = { drawing: "rgba(47,122,98,.2)", grace: "rgba(181,131,42,.22)", unwinding: "rgba(169,85,62,.18)", bloom: "rgba(47,122,98,.34)" };
-  for (let i = 0; i < foci.length; i++) {
-    const a = foci[i], b = foci[i + 1], col = SH[a.ph]; if (!col) continue;
-    const x0 = Math.max(L, x(a.k)), x1 = Math.min(R, x(b ? b.k : end)); if (x1 <= x0) continue;
-    g.fillStyle = col; g.fillRect(x0, fTop, x1 - x0, fBot - fTop);
-  }
-  g.save(); g.beginPath(); g.rect(L, 0, R - L, h); g.clip();
-  if (foci.length > 1) {
-    g.strokeStyle = "#2A2620"; g.lineWidth = 1.6 * d; g.lineJoin = "round"; g.beginPath();
-    let on = false; for (let i = 0; i < foci.length; i++) { const a = foci[i]; if (i && a.k - foci[i - 1].k > (FAST ? 24 : 2)) on = false; /* a gap of two seconds breaks the line */ on ? g.lineTo(x(a.k), fy(a.f)) : g.moveTo(x(a.k), fy(a.f)); on = true; }
-    g.stroke();
-  }
-  g.setLineDash([4 * d, 4 * d]); g.strokeStyle = "#A9553E"; g.lineWidth = 1.1 * d; g.beginPath(); g.moveTo(L, fy(S_THR)); g.lineTo(R, fy(S_THR)); g.stroke(); g.setLineDash([]);
-  for (const b of BANDS) {
-    g.strokeStyle = BCOL[b]; g.lineWidth = 1.7 * d; g.beginPath();
-    waves.forEach((e, i) => { const X = x(e.k), Y = by(e.rel[b]); i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.stroke();
-  }
-  // seconds the headset flagged as a blink or movement
-  g.fillStyle = "rgba(42,38,32,.35)";
-  for (const e of waves) if (e.art) g.fillRect(x(e.k) - 2 * d, bBot + 4 * d, 4 * d, 4 * d);
-  g.restore();
-  g.textBaseline = "top";
-  for (const m of marks) { const X = x(m.k); if (X < L || X > R) continue; g.strokeStyle = "rgba(42,38,32,.45)"; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(X) + .5, fTop); g.lineTo(Math.round(X) + .5, bBot); g.stroke(); g.fillStyle = "#2A2620"; g.fillText(m.label, Math.min(X + 4 * d, R - g.measureText(m.label).width), bBot + 6 * d); }
-  if (!waves.length) { g.fillStyle = "#6B6355"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("Connect the headset or use the simulated signal to see brainwaves.", (L + R) / 2, (bTop + bBot) / 2); g.textAlign = "start"; }
-}
 function frame(now) { updateContact(now); drawTraces(); drawWaves(); requestAnimationFrame(frame); }
 
 /* ================= the mirror: the display page drawn small, from what the iPad reports ================= */
@@ -767,9 +972,9 @@ $("#pairClose").addEventListener("click", () => pairDlg.close());
 $("#copyBtn").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#pairUrl").textContent); $("#copyBtn").textContent = "Copied"; setTimeout(() => { $("#copyBtn").textContent = "Copy address"; }, 1500); } catch (e) {} });
 $("#newRoomBtn").addEventListener("click", () => { if (streaming) return; store.set("meditate-control-room", newRoom()); location.search = ""; });
 
-renderSaved(); renderKeys(null); render(); requestAnimationFrame(frame);
+renderSaved(); renderKeys(null); renderCounts(); render(); requestAnimationFrame(frame);
 if (!disp && FB.ok && window.top === window) setTimeout(() => { if (!disp) openPair(); }, 2500);
-if (FAST) window.__ctl = { get mode() { return mode; }, get disp() { return disp; }, get sent() { return sent; }, get streaming() { return streaming; }, qual, mu, ROOM, TH };
+if (FAST) window.__ctl = { TLX, get TUNE() { return TUNE; }, get mode() { return mode; }, get disp() { return disp; }, get sent() { return sent; }, get streaming() { return streaming; }, qual, mu, ROOM, TH };
 })();
 
 </script>
