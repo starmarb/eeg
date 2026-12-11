@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meditate control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=IBM+Plex+Mono:wght@400&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<style>
+:root{--paper:#EEE7D7;--paper2:#F7F2E7;--sumi:#2A2620;--sumi2:#6B6355;--green:#2F7A62;--green2:#256250;--ochre:#B5832A;--red:#A9553E;--grey:#A39C8E;--rule:rgba(42,38,32,.16);
+  --f-body:"Gowun Batang","Apple SD Gothic Neo","Noto Serif KR",Georgia,serif;--f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--sumi);font:400 16px/1.55 var(--f-body)}
+[hidden]{display:none!important}
+h1,h2,h3{margin:0;font-weight:400}
+p{margin:0}
+:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px;padding:16px clamp(16px,3vw,36px);border-bottom:1px solid var(--rule)}
+.bar h1{font-size:1.5rem;line-height:1.1;margin-right:auto}
+.bar h1 span{color:var(--sumi2)}
+.room{font:400 .85rem/1 var(--f-mono);color:var(--sumi2)}
+.room b{font-weight:400;color:var(--sumi);letter-spacing:.14em;font-size:1rem}
+.pill{display:inline-flex;align-items:center;gap:8px;font:400 .82rem/1 var(--f-mono);color:var(--sumi2)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--grey);flex:none}
+.dot.on{background:var(--green)}
+.banner{margin:16px clamp(16px,3vw,36px) 0;border-left:3px solid var(--red);padding:6px 0 6px 14px;font-size:.95rem}
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(16px,2.4vw,30px);padding:clamp(16px,2.4vw,30px) clamp(16px,3vw,36px) 40px;align-items:start}
+@media (max-width:980px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--paper2);box-shadow:0 1px 2px rgba(60,48,28,.16),0 10px 26px rgba(60,48,28,.1);padding:clamp(18px,2.2vw,28px);display:flex;flex-direction:column;gap:16px;min-width:0}
+.card h2{font-size:1.35rem;line-height:1.2}
+.card h3{font-size:1rem;font-weight:700;margin-top:6px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.btn{appearance:none;border:0;border-radius:3px;background:var(--green);color:#FBF8F0;font:700 .98rem/1.2 var(--f-body);padding:13px 18px;cursor:pointer}
+.btn:hover{background:var(--green2)}
+.btn:disabled{background:#B9B3A6;cursor:default}
+.btn.quiet{background:none;color:var(--sumi);box-shadow:inset 0 0 0 1px var(--sumi)}
+.btn.quiet:hover{background:rgba(42,38,32,.07)}
+.btn.quiet:disabled{color:#A39C8E;box-shadow:inset 0 0 0 1px #C9C2B4;background:none}
+.btn.big{font-size:1.25rem;padding:18px 44px}
+.link{appearance:none;background:none;border:0;padding:6px 2px;font:400 .95rem/1.2 var(--f-body);color:var(--sumi);text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.link:disabled{color:#A39C8E;cursor:default}
+.meta{font:400 .82rem/1.4 var(--f-mono);color:var(--sumi2)}
+.note{border-left:3px solid var(--green);padding-left:12px;font-size:.93rem}
+.contact{display:grid;grid-template-columns:200px minmax(0,1fr);gap:20px;align-items:center}
+@media (max-width:620px){.contact{grid-template-columns:minmax(0,1fr)}.head{max-width:220px;margin:auto}}
+.head{width:100%;height:auto;display:block}
+.head .skull{fill:none;stroke:var(--sumi2);stroke-width:1.4}
+.head .nose{fill:none;stroke:var(--sumi2);stroke-width:1.4;stroke-linejoin:round}
+.head .band{fill:none;stroke:var(--rule);stroke-width:7;stroke-linecap:round}
+.head .ref{fill:#D8D1C2}
+.head circle.s{stroke:var(--paper2);stroke-width:3}
+.head text{font:400 10px var(--f-mono);fill:var(--sumi2);text-anchor:middle}
+.sensors{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.sensors li{display:grid;grid-template-columns:52px 92px minmax(80px,1fr) 104px;gap:10px;align-items:center;font-size:.92rem}
+.sensors b{font:400 .85rem/1 var(--f-mono)}
+.sensors .where{font-size:.8rem;color:var(--sumi2);line-height:1.25}
+.sensors canvas{width:100%;height:30px;display:block}
+.sensors .q{display:flex;align-items:center;gap:7px;font-size:.88rem;justify-self:end}
+.k-good{background:var(--green)!important;fill:var(--green)}
+.k-fair{background:var(--ochre)!important;fill:var(--ochre)}
+.k-poor{background:var(--red)!important;fill:var(--red)}
+.k-none{background:var(--grey)!important;fill:var(--grey)}
+.k-sim{background:#8DB5A6!important;fill:#8DB5A6}
+.ready{font-size:1.05rem;min-height:1.6em}
+.startrow{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+details{font-size:.9rem;color:var(--sumi2)}
+details summary{cursor:pointer}
+details .row{margin-top:10px}
+details label{display:flex;align-items:center;gap:8px}
+details input{width:5em;font:400 .9rem var(--f-mono);padding:5px 6px;border:1px solid var(--rule);background:#fff;border-radius:3px}
+.stage{font-size:1.6rem;line-height:1.2}
+.instr{font:400 .95rem/1.5 var(--f-mono);color:var(--sumi2);min-height:3em}
+.time{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}
+.timebar{height:8px;background:rgba(42,38,32,.1);border-radius:4px;overflow:hidden}
+.timebar i{display:block;height:100%;width:0;background:var(--green);transition:width .4s linear}
+.mono{font:400 .9rem/1 var(--f-mono);font-variant-numeric:tabular-nums}
+#focusCv{width:100%;height:70px;display:block}
+.flabel{display:flex;justify-content:space-between;font:400 .75rem/1.4 var(--f-mono);color:var(--sumi2)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0}
+.stats div{display:grid;gap:2px}
+.stats dt{font-size:.8rem;color:var(--sumi2)}
+.stats dd{margin:0;font:400 1.05rem/1.2 var(--f-mono);font-variant-numeric:tabular-nums}
+.toggle{display:inline-flex;align-items:center;gap:8px;font-size:.95rem;cursor:pointer}
+.toggle input{width:18px;height:18px;accent-color:var(--green)}
+.result{border-left:3px solid var(--green);padding:4px 0 4px 12px;font-size:.98rem}
+.result.warn{border-color:var(--red)}
+.saved{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.9rem}
+.saved li{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.saved .meta{min-width:12ch}
+.saved a{color:var(--sumi);text-underline-offset:3px}
+.empty{color:var(--sumi2);font-size:.9rem}
+dialog{border:0;padding:28px;background:var(--paper2);color:var(--sumi);box-shadow:0 14px 40px rgba(60,48,28,.3);max-width:min(460px,92vw)}
+dialog::backdrop{background:rgba(238,231,215,.8)}
+dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
+#pairQr{image-rendering:pixelated}
+.url{font:400 .82rem/1.4 var(--f-mono);word-break:break-all;background:#fff;padding:8px 10px;border-radius:3px;border:1px solid var(--rule);width:100%}
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>Meditate <span>control</span></h1>
+  <span class="room">Room <b id="roomCode">------</b></span>
+  <span class="pill"><i class="dot" id="dbDot"></i><span id="dbText">Database offline</span></span>
+  <span class="pill"><i class="dot" id="ipadDot"></i><span id="ipadText">iPad not connected</span></span>
+  <button class="btn quiet" id="pairBtn" type="button">Open on iPad</button>
+</header>
+<p class="banner" id="banner" hidden></p>
+
+<main>
+  <section class="card" aria-labelledby="hsTitle">
+    <h2 id="hsTitle">Headset</h2>
+    <div class="row">
+      <button class="btn" id="connectBtn" type="button">Connect Muse</button>
+      <button class="link" id="simBtn" type="button">Use simulated signal</button>
+      <span class="meta" id="devLine"></span>
+    </div>
+    <p class="note" id="hsNote" role="status" hidden></p>
+    <div class="contact">
+      <svg class="head" viewBox="0 -4 200 214" role="img" aria-label="Top view of the head showing the four sensors">
+        <path class="nose" d="M88 24 L100 6 L112 24"/>
+        <ellipse class="skull" cx="100" cy="112" rx="78" ry="90"/>
+        <path class="band" d="M24 128 C 30 50, 170 50, 176 128"/>
+        <circle class="ref" cx="100" cy="46" r="6"/>
+        <circle class="s k-none" id="h1" cx="62" cy="58" r="11"/><text x="62" y="38">AF7</text>
+        <circle class="s k-none" id="h2" cx="138" cy="58" r="11"/><text x="138" y="38">AF8</text>
+        <circle class="s k-none" id="h0" cx="26" cy="130" r="11"/><text x="26" y="160">TP9</text>
+        <circle class="s k-none" id="h3" cx="174" cy="130" r="11"/><text x="174" y="160">TP10</text>
+        <text x="100" y="196">back</text>
+      </svg>
+      <ul class="sensors" id="sensors"></ul>
+    </div>
+    <p class="ready" id="readyLine" role="status">Connect the headset to check how well each sensor touches the skin.</p>
+    <div class="startrow">
+      <button class="btn big" id="startBtn" type="button" disabled>Start</button>
+      <button class="link" id="forceBtn" type="button" disabled>Start anyway</button>
+    </div>
+    <details>
+      <summary>Contact thresholds</summary>
+      <p style="margin-top:8px">Each sensor is judged by how much its signal varies over the last two seconds, in microvolts, ignoring blinks. Skin contact gives a small, steady signal. A loose sensor picks up large noise.</p>
+      <div class="row">
+        <label>Good up to <input id="thGood" type="number" min="2" max="200" step="1"> µV</label>
+        <label>Fair up to <input id="thFair" type="number" min="5" max="400" step="1"> µV</label>
+      </div>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="ssTitle">
+    <h2 id="ssTitle">Session</h2>
+    <p class="stage" id="stageLine">Waiting</p>
+    <p class="instr" id="instrLine"></p>
+    <div class="time"><div class="timebar"><i id="timeFill"></i></div><span class="mono" id="timeText">0:00 of 1:00</span></div>
+    <div>
+      <div class="flabel"><span>Focus on the iPad</span><span>Dashed line indicates focus threshold</span></div>
+      <canvas id="focusCv" aria-hidden="true"></canvas>
+    </div>
+    <dl class="stats">
+      <div><dt>Seconds sent</dt><dd id="stSent">0</dd></div>
+      <div><dt>Seconds recorded</dt><dd id="stRec">0</dd></div>
+      <div><dt>Focus</dt><dd id="stFocus">–</dd></div>
+    </dl>
+    <div class="row">
+      <button class="btn quiet" id="stopBtn" type="button" disabled>Stop</button>
+      <button class="btn quiet" id="nextBtn" type="button" disabled>Next visitor</button>
+      <label class="toggle"><input type="checkbox" id="bellChk"> Sound on the iPad</label>
+    </div>
+    <p class="meta" id="audioHint" hidden>Tap the iPad screen once to allow sound.</p>
+    <p class="result" id="resultBox" role="status" hidden></p>
+    <h3>Saved recordings</h3>
+    <ol class="saved" id="savedList"></ol>
+    <p class="empty" id="savedEmpty">Complete recordings will appear here.</p>
+  </section>
+</main>
+
+<dialog id="pairDlg" aria-labelledby="pairTitle">
+  <div class="wrap">
+    <h2 id="pairTitle">Open the display on the iPad</h2>
+    <canvas id="pairQr" role="img" aria-label="QR code for the display page"></canvas>
+    <p>Scan this with the iPad camera, or type the address into Safari.</p>
+    <p class="url" id="pairUrl"></p>
+    <div class="row" style="justify-content:center">
+      <button class="btn quiet" id="copyBtn" type="button">Copy address</button>
+      <button class="btn quiet" id="newRoomBtn" type="button">New room</button>
+      <button class="btn" id="pairClose" type="button">Done</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(() => {
+"use strict";
+const $ = s => document.querySelector(s);
+const TAU = Math.PI * 2;
+const FAST = /[?&]fast\b/.test(location.search); // testing: one epoch every 83 ms, to match the display's fast clock
+const S = { thr: 0.6, bloom: 24, next: 3, grace: 2, unwind: 3, sustain: 6 };
+const S_THR = S.thr;
+const BANDS = ["delta", "theta", "alpha", "beta", "gamma"];
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+let rngState = 0, seeded = false;
+const rnd = () => { if (!seeded) return Math.random(); rngState = (rngState + 0x6D2B79F5) | 0; let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(TAU * rnd());
+const REG = {
+  focus: { m: [0.8, 0.8, 0.7, 1.9, 1.2], flat: 0.24, peak: 19, art: 0.02 },
+  calm: { m: [0.9, 1.0, 2.1, 0.8, 0.8], flat: 0.2, peak: 10, art: 0.02 },
+  drowsy: { m: [1.7, 1.9, 0.8, 0.6, 0.7], flat: 0.3, peak: 6, art: 0.03 },
+  noisy: { m: [1.1, 1.0, 1.0, 1.1, 1.6], flat: 0.55, peak: 26, art: 0.35 }
+};
+const SIM = { reg: "calm", left: 6, ar: [0, 0, 0, 0, 0], clock: 0, queue: [] };
+const span = (a, b) => a + rnd() * (b - a);
+function simPlan() { // one minute with an arc to it: settling in, a long hold, a lapse, a second try
+  const lapse = rnd() < 0.5 ? "drowsy" : "calm", settle = rnd() < 0.5 ? "calm" : "drowsy";
+  SIM.queue = [[settle, span(3, 8)], ["focus", span(24, 31)], ["noisy", span(2, 5)], [lapse, span(7, 12)], ["focus", span(6, 12)], [lapse === "calm" ? "drowsy" : "calm", 30]];
+  SIM.reg = SIM.queue[0][0]; SIM.left = SIM.queue.shift()[1];
+}
+function simEpoch() {
+  if (--SIM.left <= 0) {
+    if (SIM.queue.length) { const [r, d] = SIM.queue.shift(); SIM.reg = r; SIM.left = d; }
+    else { const r = rnd(); SIM.reg = r < 0.3 ? "focus" : r < 0.65 ? "calm" : "drowsy"; SIM.left = 3 + rnd() * 4; } // resting drift while the visitor reads
+  }
+  const R = REG[SIM.reg], base = [0.36, 0.2, 0.2, 0.16, 0.08], rel = {}; let tot = 0;
+  BANDS.forEach((b, i) => { SIM.ar[i] = 0.7 * SIM.ar[i] + 0.3 * gauss() * 0.35; rel[b] = base[i] * R.m[i] * Math.exp(SIM.ar[i]); tot += rel[b]; });
+  for (const b of BANDS) rel[b] /= tot;
+  return { rel, flat: Math.max(0.05, R.flat + gauss() * 0.05), peak: Math.max(2, R.peak + gauss() * 2), artifact: rnd() < R.art };
+}
+
+
+const mu = { dev: null, buf: [[], [], [], []], clock: 0, ptps: [], last: 0, sd: [0, 0, 0, 0], ctrl: null, battery: null };
+/* ================= FFT ================= */
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = -TAU / len, wr = Math.cos(a), wi = Math.sin(a);
+    for (let i = 0; i < n; i += len) { let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) { const ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi; const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr; } }
+  }
+}
+const RANGES = { delta: [1, 4], theta: [4, 8], alpha: [8, 13], beta: [13, 30], gamma: [30, 45] };
+
+
+/* ================= Muse over Web Bluetooth: same GATT protocol as muse-js (Muse 2016, Muse 2, Muse S before Athena) =================
+   Four EEG notifications, 12 samples per packet at 256 Hz. Never touched by the simulated path. */
+const MUSE = { service: 0xfe8d, control: "273e0001-4c4d-454d-96be-f03bac821358", eeg: ["273e0003", "273e0004", "273e0005", "273e0006"].map(s => s + "-4c4d-454d-96be-f03bac821358"), athena: "273e0013-4c4d-454d-96be-f03bac821358", telemetry: "273e000b-4c4d-454d-96be-f03bac821358", names: ["TP9", "AF7", "AF8", "TP10"] };
+const museCommand = cmd => { const e = new TextEncoder().encode(`X${cmd}\n`); e[0] = e.length - 1; return e; };
+function decodeMusePacket(dv) { // 2-byte index, then 12 samples packed into 18 bytes
+  const out = [], b = new Uint8Array(dv.buffer, dv.byteOffset + 2, dv.byteLength - 2);
+  for (let i = 0; i + 2 < b.length; i += 3) { out.push(0.48828125 * (((b[i] << 4) | (b[i + 1] >> 4)) - 0x800), 0.48828125 * ((((b[i + 1] & 0xf) << 8) | b[i + 2]) - 0x800)); }
+  return out;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function connectMuse(onStatus) {
+  if (!navigator.bluetooth) { const e = new Error("no bluetooth"); e.name = "NoBluetooth"; throw e; }
+  const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [MUSE.service] }, { namePrefix: "Muse" }], optionalServices: [MUSE.service] });
+  onStatus(`Connecting to ${dev.name || "your headset"}…`);
+  dev.addEventListener("gattserverdisconnected", onMuseLost);
+  const gatt = await dev.gatt.connect(), service = await gatt.getPrimaryService(MUSE.service);
+  const uuids = (await service.getCharacteristics()).map(c => c.uuid.toLowerCase());
+  if (uuids.includes(MUSE.athena) && !uuids.includes(MUSE.eeg[0])) { dev.removeEventListener("gattserverdisconnected", onMuseLost); try { gatt.disconnect(); } catch (e) {} const e = new Error("athena"); e.name = "Athena"; throw e; }
+  const ctrl = await service.getCharacteristic(MUSE.control); await ctrl.startNotifications();
+  try { // battery, as muse-js reads it: a 16-bit level over 512 gives percent
+    const tel = await service.getCharacteristic(MUSE.telemetry);
+    tel.addEventListener("characteristicvaluechanged", ev => { mu.battery = ev.target.value.getUint16(2) / 512; });
+    await tel.startNotifications();
+  } catch (e) {}
+  mu.buf = [[], [], [], []]; mu.clock = 0; mu.ptps = []; mu.last = 0; mu.dev = dev; mu.ctrl = ctrl;
+  for (let c = 0; c < 4; c++) {
+    const ch = await service.getCharacteristic(MUSE.eeg[c]);
+    ch.addEventListener("characteristicvaluechanged", ev => { const a = mu.buf[c]; for (const v of decodeMusePacket(ev.target.value)) a.push(v); if (a.length > 2048) a.splice(0, a.length - 2048); mu.last = performance.now(); });
+    await ch.startNotifications();
+  }
+  const send = c => ctrl.writeValue(museCommand(c));
+  onStatus("Asking the headset to start streaming…");
+  for (const preset of ["p21", "p50"]) { // some firmware only streams on the second preset
+    await send("h"); await send(preset); await send("s"); await send("d");
+    for (let w = 0; w < 2500 && !mu.last; w += 100) await sleep(100);
+    if (mu.last) return dev;
+    await send("d"); for (let w = 0; w < 1500 && !mu.last; w += 100) await sleep(100);
+    if (mu.last) return dev;
+  }
+  dev.removeEventListener("gattserverdisconnected", onMuseLost); try { gatt.disconnect(); } catch (e) {}
+  const e = new Error("silent"); e.name = "Silent"; throw e;
+}
+function disconnectMuse() { if (mu.dev) { mu.dev.removeEventListener("gattserverdisconnected", onMuseLost); try { mu.dev.gatt.disconnect(); } catch (e) {} mu.dev = null; } }
+function museEpoch() {
+  const N = 512; if (mu.buf[0].length < N || performance.now() - mu.last > 2000) return null;
+  const hann = museEpoch.h || (museEpoch.h = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(TAU * i / (N - 1))));
+  const psd = new Float64Array(N / 2 + 1), df = 256 / N; let ptp = 0;
+  mu.buf.forEach((a, c) => {
+    const s = a.slice(-N); if (s.length < N) return; let mean = 0, mn = Infinity, mx = -Infinity; for (const v of s) { mean += v; mn = Math.min(mn, v); mx = Math.max(mx, v); } mean /= N; ptp = Math.max(ptp, mx - mn);
+    const last = s.slice(-256), lm = last.reduce((x, y) => x + y, 0) / 256; mu.sd[c] = Math.sqrt(last.reduce((x, y) => x + (y - lm) ** 2, 0) / 256);
+    const re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] = (s[i] - mean) * hann[i];
+    fft(re, im); for (let k = 0; k <= N / 2; k++) psd[k] += re[k] * re[k] + im[k] * im[k];
+  });
+  const rel = {}; let tot = 0;
+  for (const b of BANDS) { const [lo, hi] = RANGES[b]; let s = 0; for (let k = Math.ceil(lo / df); k * df < hi; k++) s += psd[k]; rel[b] = s; tot += s; }
+  for (const b of BANDS) rel[b] /= tot || 1;
+  let lg = 0, ar = 0, m = 0, pk = 10, pv = -1;
+  for (let k = Math.ceil(1 / df); k * df <= 40; k++) { const v = psd[k] + 1e-20; lg += Math.log(v); ar += v; m++; }
+  for (let k = Math.ceil(4 / df); k * df <= 30; k++) if (psd[k] > pv) { pv = psd[k]; pk = k * df; }
+  const hist = mu.ptps.slice(-60), artifact = (hist.length >= 8 && ptp > 3 * median(hist)) || ptp > 400; mu.ptps.push(ptp); if (mu.ptps.length > 120) mu.ptps.shift();
+  return { rel, flat: m ? Math.exp(lg / m) / (ar / m) : 0.3, peak: pk, artifact };
+}
+
+
+const INSTRUCTIONS = [
+  ["Sit still and breathe normally.", 4],
+  ["Your headset is recording your brainwaves at rest.", 4.5],
+  ["In a moment, you will have 60 seconds to find focus and meditation.", 5],
+  ["As you focus, floral motifs from Korean Buddhist art will be drawn to show your level of intention.", 6.5],
+  ["At the end, your brainwaves will become a chart in the form of Korean Buddhist art.", 5.5],
+  ["Begin.", 2.5]
+];
+/* ================= Firebase Realtime Database: the line between the computer and the iPad, and the shelf where finished charts are kept =================
+   rooms/{ROOM}/cmd       what the computer asks for (start, stop, next visitor)
+   rooms/{ROOM}/opts      settings that last between visitors (sound)
+   rooms/{ROOM}/eps/{sid} one entry per second of brainwaves, streamed during a session
+   rooms/{ROOM}/display   what the iPad is showing, so the computer can follow along
+   rooms/{ROOM}/control   present while the control page is open
+   sessions/{id}          a finished, complete recording, written once and read by the phone that scans its code */
+const FB = (() => {
+  const cfg = window.FIREBASE_CONFIG || {};
+  const filled = !!(window.firebase && cfg.apiKey && cfg.databaseURL && !/PASTE|YOUR_/i.test(cfg.apiKey + cfg.databaseURL));
+  let db = null;
+  if (filled) {
+    try { const app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg); db = firebase.database(app); }
+    catch (e) { console.warn("Firebase did not start", e); }
+  }
+  return {
+    ok: !!db,
+    ref: p => db.ref(p),
+    get TS() { return firebase.database.ServerValue.TIMESTAMP; },
+    onConnected(cb) { db.ref(".info/connected").on("value", s => cb(s.val() === true)); }
+  };
+})();
+const ROOM_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", ROOM_RE = /^[A-Z2-9]{6}$/;
+const newRoom = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => ROOM_CHARS[b % ROOM_CHARS.length]).join("");
+const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+// draws a QR code with every module on whole device pixels, since a QR scaled by an uneven amount blurs and stops scanning
+function paintQR(cv, segments, level, maxCss) {
+  const qr = qrcode(0, level); for (const [text, mode] of segments) qr.addData(text, mode); qr.make();
+  const n = qr.getModuleCount(), quiet = 4, cells = n + 2 * quiet, dpr = Math.max(1, Math.round(devicePixelRatio || 1)), css = Math.max(2, Math.floor(maxCss / cells)), px = css * dpr, c = cv.getContext("2d");
+  cv.width = cv.height = cells * px; cv.style.width = cv.style.height = `${cells * css}px`;
+  c.fillStyle = "#F7F2E7"; c.fillRect(0, 0, cv.width, cv.height); c.fillStyle = "#2A2620";
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect((k + quiet) * px, (r + quiet) * px, px, px);
+  return n;
+}
+
+
+/* ================= room ================= */
+const q = new URLSearchParams(location.search);
+let ROOM = (q.get("room") || store.get("meditate-control-room") || "").toUpperCase();
+if (!ROOM_RE.test(ROOM)) ROOM = newRoom();
+store.set("meditate-control-room", ROOM);
+const DISPLAY_URL = new URL("./", location.href).href;
+const roomRef = FB.ok ? FB.ref("rooms/" + ROOM) : null;
+$("#roomCode").textContent = ROOM;
+if (!FB.ok) { const b = $("#banner"); b.textContent = "The database is not set up yet. Add your Firebase settings to firebase-config.js and reload. You can still check the headset contact."; b.hidden = false; }
+
+/* ================= state ================= */
+let mode = null;            // "muse" or "sim" once a source is chosen
+let sid = "", streaming = false, acked = false, epI = 0, sent = 0, startedAt = 0, plannedSim = false, dbOnline = false;
+let disp = null;            // what the iPad last reported
+let okSince = 0;            // when all four sensors last became good
+const NAMES = MUSE.names, WHERE = ["left ear", "left forehead", "right forehead", "right ear"], ORDER = [0, 1, 2, 3];
+const qual = NAMES.map(() => ({ k: "none", sd: null }));
+const TH = { good: +store.get("meditate-th-good") || 20, fair: +store.get("meditate-th-fair") || 50 };
+const focusHist = [];
+let saved = []; try { saved = JSON.parse(store.get("meditate-saved") || "[]"); } catch (e) { saved = []; }
+
+/* ================= sensor list ================= */
+$("#sensors").innerHTML = ORDER.map(c => `<li><b>${NAMES[c]}</b><span class="where">${WHERE[c]}</span><canvas id="tr${c}" aria-hidden="true"></canvas><span class="q"><i class="dot k-none" id="qd${c}"></i><span id="qt${c}">No signal</span></span></li>`).join("");
+$("#thGood").value = TH.good; $("#thFair").value = TH.fair;
+for (const [id, key] of [["#thGood", "good"], ["#thFair", "fair"]]) $(id).addEventListener("change", e => { const v = +e.target.value; if (v > 0) { TH[key] = v; store.set("meditate-th-" + key, String(v)); } });
+
+const LABEL = { good: "Good", fair: "Fair", poor: "Poor", none: "No contact", sim: "Simulated" };
+function judge(c) {
+  if (mode === "sim") return { k: "sim", sd: null };
+  const a = mu.buf[c];
+  if (mode !== "muse" || !a || a.length < 256 || performance.now() - mu.last > 1500) return { k: "none", sd: null };
+  const s = a.slice(-512); let rail = 0; for (const v of s) if (Math.abs(v) > 900) rail++;
+  const md = median(s), sd = 1.4826 * median(s.map(v => Math.abs(v - md))); // a blink is brief, so the median ignores it
+  const prev = qual[c].sd, sm = prev == null ? sd : prev * 0.6 + sd * 0.4;
+  const k = rail > s.length * 0.2 || sm < 0.8 ? "none" : sm <= TH.good ? "good" : sm <= TH.fair ? "fair" : "poor";
+  return { k, sd: sm };
+}
+function drawTraces() {
+  for (const c of ORDER) {
+    const cv = $("#tr" + c), r = cv.getBoundingClientRect(); if (r.width < 4) continue;
+    const d = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * d), h = Math.round(r.height * d);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
+    g.strokeStyle = "rgba(42,38,32,.12)"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2 + .5); g.lineTo(w, h / 2 + .5); g.stroke();
+    const a = mode === "muse" ? mu.buf[c].slice(-512) : [];
+    if (a.length < 2) continue;
+    const mean = a.reduce((x, y) => x + y, 0) / a.length, scale = (h / 2 - d) / 150; // a fixed ±150 µV window, so a loose sensor looks loud
+    g.strokeStyle = { good: "#2F7A62", fair: "#B5832A", poor: "#A9553E", none: "#A39C8E" }[qual[c].k] || "#A39C8E";
+    g.lineWidth = 1.2 * d; g.beginPath();
+    a.forEach((v, i) => { const x = i / 511 * w, y = h / 2 - Math.max(-150, Math.min(150, v - mean)) * scale; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+}
+let lastJudge = 0;
+function updateContact(now) {
+  if (now - lastJudge < 250) return; lastJudge = now;
+  for (const c of ORDER) {
+    qual[c] = judge(c);
+    const k = qual[c].k, cls = "k-" + k;
+    $("#qd" + c).className = "dot " + cls; $("#h" + c).setAttribute("class", "s " + cls);
+    $("#qt" + c).textContent = LABEL[k] + (qual[c].sd != null && k !== "none" ? ` ${Math.round(qual[c].sd)} µV` : "");
+    $("#qt" + c).title = qual[c].sd != null ? `${qual[c].sd.toFixed(1)} µV` : "";
+  }
+  const allGood = mode === "sim" || (mode === "muse" && qual.every(x => x.k === "good"));
+  if (!allGood) okSince = 0; else if (!okSince) okSince = now;
+}
+const ready = () => mode === "sim" || (okSince && performance.now() - okSince >= 3000);
+
+/* ================= headset ================= */
+function onMuseLost() {
+  const wasStreaming = streaming && mode === "muse";
+  disconnectMuse(); mode = null; mu.battery = null;
+  hsNote("The headset disconnected. Check that it is charged and on, then connect again.");
+  if (wasStreaming) { sendCmd("abort", { why: "headset" }); stopStream(); showResultBox("The headset disconnected, so the recording stopped.", true); }
+  render();
+}
+function hsNote(t) { const n = $("#hsNote"); n.textContent = t; n.hidden = !t; }
+$("#connectBtn").addEventListener("click", async () => {
+  const btn = $("#connectBtn");
+  if (mode === "muse") { if (streaming) return; disconnectMuse(); mode = null; mu.battery = null; render(); return; }
+  hsNote("");
+  if (!navigator.bluetooth) { hsNote("This browser can't reach Bluetooth. Open the control page in Chrome or Edge on this computer."); return; }
+  btn.disabled = true; btn.textContent = "Choose your headset…";
+  try { await connectMuse(s => { btn.textContent = s; }); mode = "muse"; okSince = 0; qual.forEach(x => { x.sd = null; }); }
+  catch (e) {
+    const n = e && e.name;
+    if (n === "NotFoundError") {}
+    else if (n === "Athena") hsNote("This looks like a Muse S Athena, which uses a newer Bluetooth format that this page doesn't read yet.");
+    else if (n === "Silent") hsNote("The headset connected but sent no signal. Turn it off and on again, close the Muse app on any phone it is paired with, and try once more.");
+    else hsNote("The headset didn't connect. Make sure it is on, charged and not connected to the Muse app on a phone, then try again.");
+  } finally { btn.disabled = false; render(); }
+});
+$("#simBtn").addEventListener("click", () => {
+  if (streaming) return;
+  if (mode === "sim") { mode = null; render(); return; }
+  if (mode === "muse") disconnectMuse();
+  mode = "sim"; hsNote(""); render();
+});
+
+/* ================= talking to the iPad ================= */
+function sendCmd(type, extra) {
+  if (!roomRef) return;
+  roomRef.child("cmd").set(Object.assign({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, type, sid, at: FB.TS }, extra || {}));
+}
+function start() {
+  if (!roomRef || !disp || !mode || streaming) return;
+  sid = Date.now().toString(36); epI = 0; sent = 0; plannedSim = false; acked = false; focusHist.length = 0;
+  if (mode === "sim") { SIM.reg = "calm"; SIM.left = 4; SIM.queue = []; }
+  roomRef.child("eps").remove();
+  sendCmd("start", { src: mode });
+  streaming = true; startedAt = performance.now();
+  showResultBox("");
+  render();
+}
+function stopStream() { streaming = false; render(); }
+$("#startBtn").addEventListener("click", start);
+$("#forceBtn").addEventListener("click", start);
+$("#stopBtn").addEventListener("click", () => { sendCmd("abort", { why: "stopped" }); stopStream(); showResultBox("Stopped. Nothing was saved."); });
+$("#nextBtn").addEventListener("click", () => { sendCmd("reset"); stopStream(); sid = ""; showResultBox(""); focusHist.length = 0; render(); });
+$("#bellChk").addEventListener("change", e => { if (roomRef) roomRef.child("opts/bell").set(e.target.checked); render(); });
+
+if (roomRef) {
+  FB.onConnected(on => { dbOnline = on; if (on) { roomRef.child("control").onDisconnect().remove(); roomRef.child("control").set({ at: FB.TS }); } render(); });
+  roomRef.child("display").on("value", s => { disp = s.val(); onDisplay(); render(); });
+  roomRef.child("opts").on("value", s => { const o = s.val() || {}; $("#bellChk").checked = !!o.bell; render(); });
+}
+
+function onDisplay() {
+  if (!disp || !sid || disp.sid !== sid) return;
+  const live = disp.stage === "baseline" || disp.stage === "record";
+  if (live) acked = true;
+  if (disp.stage === "record" && mode === "sim" && !plannedSim) { simPlan(); plannedSim = true; }
+  if (disp.stage === "record" && typeof disp.f === "number") { const last = focusHist[focusHist.length - 1]; if (!last || disp.t > last[0]) focusHist.push([disp.t, disp.f]); }
+  if (acked && !live && streaming) stopStream();
+  if (acked && disp.stage === "intro" && disp.why === "signal") showResultBox("The iPad stopped receiving signal, so the recording was cancelled.", true);
+  if (disp.stage === "result") {
+    if (disp.res === "saving") showResultBox("Saving to the database…");
+    else if (disp.res === "saved") { showResultBox("Saved. The QR code is on the iPad.", false, disp.key); remember(disp.key, "saved"); }
+    else if (disp.res === "local") { showResultBox("The database did not respond in time, so the QR code on the iPad carries the whole chart instead.", true); remember("", "local"); }
+    else if (disp.res === "incomplete") showResultBox(`Not saved. Only ${disp.why || "some"} of 60 seconds came through, so there is no QR code.`, true);
+  }
+}
+function remember(key, kind) {
+  if (saved.some(x => x.sid === sid)) return;
+  saved.unshift({ sid, key, kind, src: mode || "", at: Date.now() }); saved = saved.slice(0, 50);
+  store.set("meditate-saved", JSON.stringify(saved)); renderSaved();
+}
+function showResultBox(text, warn, key) {
+  const b = $("#resultBox"); b.hidden = !text; b.classList.toggle("warn", !!warn); b.textContent = text;
+  if (key) { b.append(" "); const a = document.createElement("a"); a.href = `${DISPLAY_URL}#s=${encodeURIComponent(key)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the chart"; b.append(a); }
+}
+function renderSaved() {
+  const list = $("#savedList"); $("#savedEmpty").hidden = saved.length > 0;
+  list.innerHTML = "";
+  for (const s of saved) {
+    const li = document.createElement("li"), t = document.createElement("span"); t.className = "meta";
+    t.textContent = new Date(s.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + (s.src === "sim" ? " · simulated" : "");
+    li.append(t);
+    if (s.key) { const a = document.createElement("a"); a.href = `${DISPLAY_URL}#s=${encodeURIComponent(s.key)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = s.key; li.append(a); }
+    else { const n = document.createElement("span"); n.textContent = "kept in the QR code only"; li.append(n); }
+    list.append(li);
+  }
+}
+
+/* ================= one epoch a second, from a worker so a background tab keeps time ================= */
+const ticker = new Worker(URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${FAST ? 83 : 1000});`], { type: "text/javascript" })));
+ticker.onmessage = () => {
+  if (!streaming || !roomRef) return;
+  if (acked && disp && disp.sid === sid && !(disp.stage === "baseline" || disp.stage === "record")) { stopStream(); return; }
+  if (!acked && performance.now() - startedAt > 8000) { stopStream(); showResultBox("The iPad did not respond. Check that the display page is open and connected.", true); return; }
+  if (mode === "muse" && performance.now() - mu.last > 1500) return; // the headset went quiet: send nothing rather than the same samples again
+  const ep = mode === "sim" ? simEpoch() : mode === "muse" ? museEpoch() : null;
+  if (!ep) return;
+  roomRef.child(`eps/${sid}/${epI++}`).set({ r: BANDS.map(b => Math.round(ep.rel[b] * 1e4) / 1e4), f: Math.round(ep.flat * 1000) / 1000, p: Math.round(ep.peak * 10) / 10, a: ep.artifact ? 1 : 0 });
+  sent++;
+};
+
+/* ================= drawing the page ================= */
+const STAGE = { intro: "Waiting", baseline: "Baseline", record: "Recording", painting: "Finishing", result: "Showing the chart" };
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+function render() {
+  const online = !!disp, mine = disp && sid && disp.sid === sid;
+  $("#dbDot").classList.toggle("on", dbOnline); $("#dbText").textContent = !FB.ok ? "Database not set up" : dbOnline ? "Database connected" : "Database offline";
+  $("#ipadDot").classList.toggle("on", online); $("#ipadText").textContent = online ? "iPad connected" : "iPad not connected";
+  // headset
+  $("#connectBtn").textContent = mode === "muse" ? "Disconnect" : "Connect Muse";
+  $("#connectBtn").disabled = streaming;
+  $("#simBtn").textContent = mode === "sim" ? "Stop simulated signal" : "Use simulated signal";
+  $("#simBtn").disabled = streaming;
+  const dev = mode === "muse" && mu.dev ? (mu.dev.name || "Muse") : mode === "sim" ? "Simulated signal" : "";
+  $("#devLine").textContent = dev + (mode === "muse" && mu.battery != null ? ` · battery ${Math.round(mu.battery)}%` : "");
+  // readiness
+  let line, canStart = false, canForce = false;
+  const loose = ORDER.filter(c => qual[c].k !== "good").map(c => `${NAMES[c]} (${WHERE[c]})`);
+  if (streaming) line = "Session running.";
+  else if (!mode) line = "Connect the headset to check how well each sensor touches the skin.";
+  else if (mode === "muse" && loose.length) line = `Adjust the headband. ${loose.join(", ")} ${loose.length > 1 ? "need" : "needs"} better contact.`;
+  else if (!ready()) line = "Contact is good. Hold still for a moment.";
+  else line = mode === "sim" ? "Simulated signal is ready." : "All four sensors have good contact.";
+  if (!streaming && mode) {
+    if (!FB.ok) line += " The database is not set up, so the iPad can't be reached.";
+    else if (!online) line += " Open the display on the iPad to start.";
+    canStart = FB.ok && online && ready(); canForce = FB.ok && online && !canStart;
+  }
+  $("#readyLine").textContent = line;
+  $("#startBtn").disabled = !canStart; $("#forceBtn").disabled = !canForce;
+  $("#forceBtn").hidden = mode === "sim";
+  // session
+  const st = online ? disp.stage : "";
+  $("#stageLine").textContent = online ? (STAGE[st] || st) : "iPad not connected";
+  const instr = online && st === "baseline" && disp.i >= 0 && INSTRUCTIONS[Math.min(disp.i, INSTRUCTIONS.length - 1)];
+  $("#instrLine").textContent = instr ? instr[0] : st === "record" ? "The visitor has 60 seconds to find focus." : "";
+  const t = online && (st === "record" || st === "painting" || st === "result") && mine ? Math.min(60, disp.t || 0) : 0;
+  $("#timeFill").style.width = `${t / 60 * 100}%`; $("#timeText").textContent = `${fmt(t)} of 1:00`;
+  $("#stSent").textContent = sid ? sent : 0;
+  $("#stRec").textContent = mine ? disp.rec || 0 : 0;
+  $("#stFocus").textContent = mine && st === "record" && typeof disp.f === "number" ? disp.f.toFixed(2) : "–";
+  $("#stopBtn").disabled = !(online && (st === "baseline" || st === "record"));
+  $("#nextBtn").disabled = !(online && st === "result");
+  $("#audioHint").hidden = !($("#bellChk").checked && online && disp.audio !== "running");
+  drawFocus();
+}
+function drawFocus() {
+  const cv = $("#focusCv"), r = cv.getBoundingClientRect(); if (r.width < 4) return;
+  const d = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext("2d"), x = tt => tt / 60 * w, y = v => h - 2 * d - v * (h - 4 * d);
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = "rgba(42,38,32,.2)"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, y(0) + .5); g.lineTo(w, y(0) + .5); g.stroke();
+  if (focusHist.length > 1) {
+    g.strokeStyle = "#2F7A62"; g.lineWidth = 1.6 * d; g.lineJoin = "round"; g.beginPath();
+    focusHist.forEach(([tt, v], i) => i ? g.lineTo(x(tt), y(v)) : g.moveTo(x(tt), y(v))); g.stroke();
+  }
+  g.setLineDash([4 * d, 4 * d]); g.strokeStyle = "#A9553E"; g.lineWidth = 1.1 * d; g.beginPath(); g.moveTo(0, y(S_THR)); g.lineTo(w, y(S_THR)); g.stroke(); g.setLineDash([]);
+}
+function frame(now) { updateContact(now); drawTraces(); requestAnimationFrame(frame); }
+setInterval(render, 250);
+
+/* ================= pairing the iPad ================= */
+const pairDlg = $("#pairDlg");
+function openPair() {
+  const url = `${DISPLAY_URL}?room=${ROOM}`;
+  $("#pairUrl").textContent = url;
+  try { paintQR($("#pairQr"), [[url, "Byte"]], "M", 240); } catch (e) {}
+  pairDlg.showModal();
+}
+$("#pairBtn").addEventListener("click", openPair);
+$("#pairClose").addEventListener("click", () => pairDlg.close());
+$("#copyBtn").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#pairUrl").textContent); $("#copyBtn").textContent = "Copied"; setTimeout(() => { $("#copyBtn").textContent = "Copy address"; }, 1500); } catch (e) {} });
+$("#newRoomBtn").addEventListener("click", () => { if (streaming) return; store.set("meditate-control-room", newRoom()); location.search = ""; });
+
+renderSaved(); render(); requestAnimationFrame(frame);
+if (!disp && FB.ok) setTimeout(() => { if (!disp) openPair(); }, 2500);
+if (FAST) window.__ctl = { get mode() { return mode; }, get disp() { return disp; }, get sent() { return sent; }, get streaming() { return streaming; }, qual, mu, ROOM, TH };
+})();
+
+</script>
+</body>
+</html>
