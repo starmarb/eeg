@@ -1,0 +1,24 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$room": {
+        ".read": "$room.matches(/^[A-Z2-9]{6}$/)",
+        ".write": "$room.matches(/^[A-Z2-9]{6}$/)"
+      }
+    },
+    "sessions": {
+      "$id": {
+        ".read": true,
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['code', 'at'])",
+        "code": { ".validate": "newData.isString() && newData.val().length > 8 && newData.val().length < 1200" },
+        "at": { ".validate": "newData.val() === now" },
+        "room": { ".validate": "newData.isString() && newData.val().length <= 8" },
+        "src": { ".validate": "newData.val() === 'muse' || newData.val() === 'sim'" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
