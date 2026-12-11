@@ -147,6 +147,12 @@ body.display .flip-in{height:clamp(380px,calc(100dvh - 240px),640px)}
 }
 body.mirror .roomline,body.mirror .tapgate{display:none!important}
 body.mirror{overflow:hidden;pointer-events:none}
+/* the live beam sits below the hall, which shrinks to make room */
+body.display .hall{bottom:calc(min(24vh, 92vw / 2.5714) + 5vh)}
+.livebeam{position:absolute;left:50%;bottom:max(2.5vh, env(safe-area-inset-bottom, 0px));transform:translateX(-50%);width:min(92vw, 24vh * 2.5714);aspect-ratio:1440/560;opacity:0;transition:opacity 1.2s ease;box-shadow:0 0 0 1px rgba(244,242,236,.28)}
+.livebeam canvas{display:block;width:100%;height:100%}
+body.display[data-stage=record] .livebeam,body.display[data-stage=painting] .livebeam{opacity:1}
+@media (prefers-reduced-motion:reduce){.livebeam{transition:none}}
 </style>
 </head>
 <body>
@@ -180,6 +186,7 @@ body.mirror{overflow:hidden;pointer-events:none}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 17c.6-1.4.9-3.2.9-6a4.6 4.6 0 0 1 9.2 0c0 2.8.3 4.6.9 6z"/><path d="M4.5 17h15"/><path d="M12 5V3.5"/><path d="M10.5 19.6a1.6 1.6 0 0 0 3 0"/><path class="mute" d="M4 4l16 16"/></svg>
     </button>
   </div>
+  <div class="livebeam" id="liveBeam" aria-hidden="true"><canvas id="liveCv"></canvas></div>
 </section>
 
 <section id="result" data-view="result" hidden>
@@ -281,7 +288,7 @@ const $ = s => document.querySelector(s);
 const TAU = Math.PI * 2;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const FAST = location.hash === "#fast" || /[?&]fast\b/.test(location.search); // demo: simulated time runs 12× faster
-const S = { thr: 0.5, bloom: 16, next: 2, grace: 4, unwind: 6, sustain: 4 }; // the demo's defaults; the control page can change them live
+const S = { tol: 0.5, learn: 1, thr: 1 / (1 + Math.exp(0.5)), bloom: 16, next: 2, grace: 4, unwind: 6, sustain: 4 }; // the demo's defaults; the control page can change them live, and thr follows tol
 const S_DEFAULT = { ...S };
 let src = "sim";
 
@@ -491,7 +498,7 @@ function baseStats() { // the baseline's typical level, and how far it usually s
   return { mu, sdR, sdS };
 }
 function resetEngine() {
-  Object.assign(E, { n: 0, bRaw: [], bSm: [], frozen: null, sIdx: null, raw: null, hist: Object.fromEntries(BANDS.map(b => [b, []])), idxHist: [], flatHist: [], focus: null, focusEma: 0.3,
+  Object.assign(E, { n: 0, bRaw: [], bSm: [], frozen: null, sIdx: null, raw: null, zRaw: null, zSm: null, hist: Object.fromEntries(BANDS.map(b => [b, []])), idxHist: [], flatHist: [], focus: null, focusEma: 0.3,
     z: Object.fromEntries(BANDS.map(b => [b, 0])), zs: Object.fromEntries(BANDS.map(b => [b, 0])), cnt: Object.fromEntries(BANDS.map(b => [b, 0])), gap: Object.fromEntries(BANDS.map(b => [b, 0])),
     ref: {}, last: null, up: {} });
 }
@@ -512,17 +519,19 @@ function feed(ep) {
   }
   const idx = Math.log((rel.beta + 1e-6) / (rel.alpha + rel.theta + 1e-6));
   E.idxHist.push(idx); if (E.idxHist.length > 180) E.idxHist.shift();
-  /* the demo measures focus against this visitor's own baseline. The baseline's typical level reads 0.5, so a threshold of 0.5
-     asks for focus at least as high as at rest, and each step up asks for a little more. */
-  if (!ep.artifact) E.sIdx = E.sIdx == null ? idx : E.sIdx + 0.35 * (idx - E.sIdx);
-  if (!armed && E.n > 3 && !ep.artifact) { E.bRaw.push(idx); E.bSm.push(E.sIdx); }
-  if (armed && !E.frozen && E.bRaw.length >= 8) E.frozen = baseStats(); // the minute is judged against the baseline as it stood when it began
-  const bs = E.frozen || (E.bRaw.length >= 8 ? baseStats() : null);
-  if (bs && E.sIdx != null) {
-    const soft = z => 1 / (1 + Math.exp(-z)); // one usual swing above the baseline reads 0.73, two read 0.88; it never pins at 0 or 1
-    E.raw = soft((idx - bs.mu) / bs.sdR);
-    E.focus = soft((E.sIdx - bs.mu) / bs.sdS);
-  } else { E.raw = null; E.focus = null; }
+  /* the demo measures focus as distance from this visitor's usual level, in units of how far it usually swings.
+     The usual level is learned from the baseline and, unless turned off, keeps learning through the recording.
+     It draws while focus is no more than S.tol of those units below usual. A blink or movement still counts at a lower weight,
+     since a visitor who blinks often would otherwise leave nothing to learn from. */
+  E.sIdx = E.sIdx == null ? idx : E.sIdx + (ep.artifact ? 0.12 : 0.35) * (idx - E.sIdx);
+  if (E.n > 3 && (!armed || S.learn)) { E.bRaw.push(idx); E.bSm.push(E.sIdx); if (E.bRaw.length > 150) { E.bRaw.shift(); E.bSm.shift(); } }
+  if (armed && !E.frozen && E.bRaw.length >= 8) E.frozen = baseStats(); // the baseline as it stood when the recording began, for when learning is off
+  const bs = !S.learn && E.frozen ? E.frozen : E.bRaw.length >= 8 ? baseStats() : null;
+  if (bs) {
+    const soft = z => 1 / (1 + Math.exp(-z)); // the drawing compares on this curve, which never pins at 0 or 1
+    E.zRaw = (idx - bs.mu) / bs.sdR; E.zSm = (E.sIdx - bs.mu) / bs.sdS;
+    E.raw = soft(E.zRaw); E.focus = soft(E.zSm);
+  } else { E.raw = null; E.focus = null; E.zRaw = null; E.zSm = null; }
   E.flatHist.push(ep.flat); if (E.flatHist.length > 120) E.flatHist.shift();
 
   // a band that stays above its own baseline for S.sustain seconds earns its motif; staying longer raises its level
@@ -531,8 +540,8 @@ function feed(ep) {
     E.zs[b] = 0.5 * E.zs[b] + 0.5 * E.z[b];
     const up = !ep.artifact && E.hist[b].length > 10 && E.zs[b] > 0.55;
     upNow[b] = up;
-    if (up) { E.cnt[b]++; E.gap[b] = 0; } else if (++E.gap[b] > 1) { E.cnt[b] = 0; E.ref[b] = null; }
-    if (rec && E.cnt[b] === need) { E.ref[b] = { band: b, t0: Math.max(0, now - need), t1: now, level: 1 }; TL.motifs.push(E.ref[b]); }
+    if (ep.artifact) { /* a blink or movement neither builds nor breaks a streak */ } else if (up) { E.cnt[b]++; E.gap[b] = 0; } else if (++E.gap[b] > 1) { E.cnt[b] = 0; E.ref[b] = null; }
+    if (rec && !ep.artifact && E.cnt[b] === need) { E.ref[b] = { band: b, t0: Math.max(0, now - need), t1: now, level: 1 }; TL.motifs.push(E.ref[b]); }
     else if (rec && E.cnt[b] > need && E.ref[b]) {
       E.ref[b].t1 = now;
       E.ref[b].level = E.cnt[b] >= 2 * need ? 3 : E.cnt[b] >= Math.round(1.5 * need) ? 2 : 1;
@@ -1851,7 +1860,7 @@ function join(r) {
     if (!c || c.id === lastCmd) return;
     lastCmd = c.id; onCmd(c);
   });
-  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune2); });
+  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune3); });
   roomRef.child("control").on("value", s => { ctlOnline = s.exists(); updateRoomLine(); });
   updateRoomLine();
   setInterval(tick, 250);
@@ -1890,6 +1899,7 @@ function onEpoch(snap) {
   const rel = {}; BANDS.forEach((b, i) => { rel[b] = +v.r[i] || 0; });
   mu.last = lastEpochAt = performance.now();
   feed({ rel, flat: +v.f || 0.3, peak: +v.p || 10, artifact: !!v.a });
+  liveBeam();
 }
 function stopEps() { if (epsRef) { epsRef.off(); epsRef = null; } }
 function endSession(reason) {
@@ -1900,12 +1910,14 @@ function endSession(reason) {
 }
 
 /* sensitivity from the control page, kept within sensible bounds */
-const TUNE_RANGE = { thr: [0.2, 0.9], bloom: [4, 40], grace: [0, 12], unwind: [1, 20], sustain: [1, 10], next: [0, 6] };
+const TUNE_RANGE = { tol: [0, 3], bloom: [4, 40], grace: [0, 12], unwind: [1, 20], sustain: [1, 10], next: [0, 6] };
 function applyTune(tu) {
   for (const k in TUNE_RANGE) {
     const v = tu && typeof tu[k] === "number" ? tu[k] : S_DEFAULT[k], [lo, hi] = TUNE_RANGE[k];
     S[k] = Math.min(hi, Math.max(lo, v));
   }
+  S.learn = tu && typeof tu.learn === "number" ? (tu.learn ? 1 : 0) : S_DEFAULT.learn;
+  S.thr = 1 / (1 + Math.exp(S.tol)); // the drawing compares on the soft curve; tol deviations below usual sits here on it
 }
 function applyBell() {
   if (inSession() && bellWanted && keepCtx && !audio.bell) {
@@ -1918,7 +1930,7 @@ function tick() {
   const now = performance.now();
   // the computer stopped sending: the visitor should not sit in front of a frozen screen
   if (inSession() && now - lastEpochAt > (FAST ? 4000 : 8000)) { endSession("signal"); return; }
-  if (stage !== lastStage) { lastStage = stage; applyBell(); pushState(true); return; }
+  if (stage !== lastStage) { lastStage = stage; applyBell(); pushState(true); if (stage === "record") liveBeam(true); return; }
   if (now - lastPush > (inSession() ? 250 : 5000)) pushState(false);
 }
 function pushState() {
@@ -1928,6 +1940,8 @@ function pushState() {
     stage, i: instrI, t: Math.round(tlNow() * 10) / 10, f: Math.round(f * 100) / 100, n: E.n, rec: TL.epochs.length,
     fi, p: Math.round(p * 1000) / 1000, ph: phase, fr: frames,
     st: Math.round(sessionT * 10) / 10, sc: E.raw == null || E.focus == null ? -1 : Math.round(E.raw * 100) / 100, fs: Math.round(TL.focusSec * 10) / 10,
+    ok: E.zSm == null ? 0 : 1, fz: Math.round(Math.max(-4, Math.min(4, Math.log((f + 1e-4) / (1 - f + 1e-4)))) * 100) / 100,
+    sz: E.zRaw == null ? 0 : Math.round(Math.max(-4, Math.min(4, E.zRaw)) * 100) / 100,
     mo: TL.motifs.length, mb: TL.motifs.length ? TL.motifs[TL.motifs.length - 1].band : "", bl: blooms,
     sid, res, key: savedKey, why, audio: keepCtx ? keepCtx.state : "locked", at: FB.TS
   }).catch(() => {});
@@ -1970,6 +1984,7 @@ function mirror() {
   const r = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
   if (!FB.ok || !ROOM_RE.test(r)) return;
   FB.ref(`rooms/${r}/display`).on("value", s => onMirror(s.val()));
+  FB.ref(`rooms/${r}/beam`).on("value", s => { const b = s.val(); if (b && b.c && stage === "record" && mstate && b.sid === mstate.sid) paintLive(b.c, b.t || 0); });
 }
 function onMirror(d) {
   mstate = d;
@@ -2011,6 +2026,29 @@ function mirrorFrame(dt) {
   const F = flower();
   for (let l = 0; l < F.span.length; l++) { const done = p >= F.span[l].b - 1e-6 ? 1 : 0; fillA[l] += (done - fillA[l]) * (1 - Math.exp(-dt / 0.45)); }
   drawTrace();
+}
+
+/* ================= the live beam: the dancheong chart filling in below the scope, one second at a time, so a visitor sees
+   their brainwaves become pattern even while focus is low. It is painted from the same packed session the final chart uses. ================= */
+const liveCv = $("#liveCv");
+let liveAt = 0;
+function paintLive(code, nowT) {
+  const box = liveCv.getBoundingClientRect(); if (box.width < 10) return;
+  let tl; try { tl = decodeSession(code); } catch (e) { return; }
+  const dpr = Math.min(2, devicePixelRatio || 1), SC = box.width * dpr / CH.W;
+  renderChart(tl, liveCv, SC);
+  const c = liveCv.getContext("2d"), x = Math.max(0, Math.min(CH.W, nowT / tl.window * CH.W));
+  c.setTransform(SC, 0, 0, SC, 0, 0);
+  c.fillStyle = "#11141c"; c.fillRect(x, 0, CH.W - x, CH.H); // the part of the minute still to come, empty until it happens
+  c.fillStyle = "rgba(244,242,236,.75)"; c.fillRect(x - 1.5, 0, 3, CH.H);
+}
+function liveBeam(force) {
+  if (stage !== "record" || MIRROR) return;
+  const now = performance.now(); if (!force && now - liveAt < (FAST ? 250 : 700)) return;
+  liveAt = now;
+  const code = encodeSession(packSession(TL)), t = tlNow();
+  paintLive(code, t);
+  if (roomRef) roomRef.child("beam").set({ sid, c: code, t: Math.round(t * 10) / 10 }).catch(() => {});
 }
 
 /* ================= start ================= */
