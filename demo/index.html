@@ -485,8 +485,13 @@ const tlNow = () => TL.t0 == null ? 0 : sessionT - TL.t0;
 
 /* ================= feature engine: epochs (1 per second) → focus, sustain, noise ================= */
 const E = {};
+function baseStats() { // the baseline's typical level, and how far it usually swings, second by second and once smoothed
+  const mu = median(E.bRaw), sdR = Math.max(0.02, 1.4826 * median(E.bRaw.map(v => Math.abs(v - mu))));
+  const m = E.bSm.reduce((a, b) => a + b, 0) / E.bSm.length, sdS = Math.max(0.01, sdR * 0.3, Math.sqrt(E.bSm.reduce((a, b) => a + (b - m) ** 2, 0) / E.bSm.length));
+  return { mu, sdR, sdS };
+}
 function resetEngine() {
-  Object.assign(E, { n: 0, hist: Object.fromEntries(BANDS.map(b => [b, []])), idxHist: [], flatHist: [], focus: null, focusEma: 0.3,
+  Object.assign(E, { n: 0, bRaw: [], bSm: [], frozen: null, sIdx: null, raw: null, hist: Object.fromEntries(BANDS.map(b => [b, []])), idxHist: [], flatHist: [], focus: null, focusEma: 0.3,
     z: Object.fromEntries(BANDS.map(b => [b, 0])), zs: Object.fromEntries(BANDS.map(b => [b, 0])), cnt: Object.fromEntries(BANDS.map(b => [b, 0])), gap: Object.fromEntries(BANDS.map(b => [b, 0])),
     ref: {}, last: null, up: {} });
 }
@@ -507,13 +512,17 @@ function feed(ep) {
   }
   const idx = Math.log((rel.beta + 1e-6) / (rel.alpha + rel.theta + 1e-6));
   E.idxHist.push(idx); if (E.idxHist.length > 180) E.idxHist.shift();
-  if (E.n >= CALIB) {
-    const lo = pct(E.idxHist, 0.2), hi = pct(E.idxHist, 0.8);
-    const v = hi - lo < 1e-9 ? 0.5 : Math.max(0, Math.min(1, (idx - lo) / (hi - lo)));
-    E.raw = v; // this second's score, before smoothing, for the control page
-    if (!ep.artifact) E.focusEma += 0.35 * (v - E.focusEma);
-    E.focus = E.focusEma;
-  } else E.focus = null;
+  /* the demo measures focus against this visitor's own baseline. The baseline's typical level reads 0.5, so a threshold of 0.5
+     asks for focus at least as high as at rest, and each step up asks for a little more. */
+  if (!ep.artifact) E.sIdx = E.sIdx == null ? idx : E.sIdx + 0.35 * (idx - E.sIdx);
+  if (!armed && E.n > 3 && !ep.artifact) { E.bRaw.push(idx); E.bSm.push(E.sIdx); }
+  if (armed && !E.frozen && E.bRaw.length >= 8) E.frozen = baseStats(); // the minute is judged against the baseline as it stood when it began
+  const bs = E.frozen || (E.bRaw.length >= 8 ? baseStats() : null);
+  if (bs && E.sIdx != null) {
+    const soft = z => 1 / (1 + Math.exp(-z)); // one usual swing above the baseline reads 0.73, two read 0.88; it never pins at 0 or 1
+    E.raw = soft((idx - bs.mu) / bs.sdR);
+    E.focus = soft((E.sIdx - bs.mu) / bs.sdS);
+  } else { E.raw = null; E.focus = null; }
   E.flatHist.push(ep.flat); if (E.flatHist.length > 120) E.flatHist.shift();
 
   // a band that stays above its own baseline for S.sustain seconds earns its motif; staying longer raises its level
@@ -1842,7 +1851,7 @@ function join(r) {
     if (!c || c.id === lastCmd) return;
     lastCmd = c.id; onCmd(c);
   });
-  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune); });
+  roomRef.child("opts").on("value", s => { const o = s.val() || {}; bellWanted = !!o.bell; applyBell(); applyTune(o.tune2); });
   roomRef.child("control").on("value", s => { ctlOnline = s.exists(); updateRoomLine(); });
   updateRoomLine();
   setInterval(tick, 250);
@@ -1918,7 +1927,7 @@ function pushState() {
   roomRef.child("display").set({
     stage, i: instrI, t: Math.round(tlNow() * 10) / 10, f: Math.round(f * 100) / 100, n: E.n, rec: TL.epochs.length,
     fi, p: Math.round(p * 1000) / 1000, ph: phase, fr: frames,
-    st: Math.round(sessionT * 10) / 10, sc: E.raw == null || E.n < CALIB ? -1 : Math.round(E.raw * 100) / 100, fs: Math.round(TL.focusSec * 10) / 10,
+    st: Math.round(sessionT * 10) / 10, sc: E.raw == null || E.focus == null ? -1 : Math.round(E.raw * 100) / 100, fs: Math.round(TL.focusSec * 10) / 10,
     mo: TL.motifs.length, mb: TL.motifs.length ? TL.motifs[TL.motifs.length - 1].band : "", bl: blooms,
     sid, res, key: savedKey, why, audio: keepCtx ? keepCtx.state : "locked", at: FB.TS
   }).catch(() => {});

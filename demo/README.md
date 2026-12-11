@@ -27,7 +27,7 @@ The values in `firebase-config.js` are meant to be public. The rules protect the
 
 While a session runs, the Session card shows a small live copy of the iPad screen, how many frames a second the iPad is drawing, and what the drawing is doing. The Brainwaves panel shows focus against the threshold, each second's score, blinks, jaw or muscle tension, movement, motifs and flowers, and each band's share of the signal. Hover it to read any moment.
 
-**Drawing sensitivity** changes how easily the drawing responds, and the iPad follows at once. The demo starts more forgiving than the online version, with a threshold of 0.50, 16 seconds of focus per flower, 4 seconds before a dip counts, 6 seconds to unwind and 4 seconds to earn a motif. The threshold used is stored with each chart, so a phone draws the same dashed line.
+**Drawing sensitivity** changes how easily the drawing responds, and the iPad follows at once. Focus is measured against each visitor's own baseline. When the recording begins, the baseline's typical level becomes 0.50, so a threshold of 0.50 asks for focus at least as high as at rest, and each step up asks for a little more. The demo also starts more forgiving than the online version, with 16 seconds of focus per flower, 4 seconds before a dip counts, 6 seconds to unwind and 4 seconds to earn a motif. The threshold used is stored with each chart, so a phone draws the same dashed line.
 
 **Stop** ends a session early. Nothing is saved for a session that is stopped, cut short by the headset disconnecting, or missing more than six seconds of signal. A saved recording is listed under **Saved recordings** on the control page, with a link to open it.
 

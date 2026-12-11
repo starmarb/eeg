@@ -107,7 +107,10 @@ details input{width:5em;font:400 .9rem var(--f-mono);padding:5px 6px;border:1px 
 .tunes{display:grid;gap:14px}
 .tune{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:2px 12px;align-items:center}
 .tune label{font-size:.95rem}
-.tune input{grid-column:1;width:100%;accent-color:var(--green)}
+.tune .tr{grid-column:1;display:grid;grid-template-columns:30px minmax(0,1fr) 30px;gap:8px;align-items:center}
+.tune input{width:100%;accent-color:var(--green)}
+.nudge{appearance:none;width:30px;height:30px;border-radius:50%;border:1px solid var(--rule);background:#fff;color:var(--sumi);font:400 1.1rem/1 var(--f-body);cursor:pointer;padding:0}
+.nudge:hover{border-color:var(--sumi)}
 .tune output{grid-column:2;grid-row:2;font:400 .9rem var(--f-mono);text-align:right}
 .tune p{grid-column:1/-1;font-size:.8rem;color:var(--sumi2)}
 .fine{font-size:.85rem;color:var(--sumi2);line-height:1.5}
@@ -221,7 +224,7 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
         <ol class="evlog" id="evLog"></ol>
       </aside>
     </div>
-    <p class="fine">The black line is the focus the drawing follows, smoothed from each second's score (the dots), against the dashed threshold. Shading shows what the drawing was doing, green while drawing, ochre while a dip is forgiven and red while it pulls back. Blinks, jaw or muscle tension and movement come straight from the headset on this computer. Focus changes, motifs and flowers are reported by the iPad. Hover the chart to read any moment.</p>
+    <p class="fine">The black line is the focus the drawing follows, smoothed from each second's score (the dots). Both are measured against the visitor's own baseline, whose typical level is the solid line at 0.50. The dashed line is the threshold. Shading shows what the drawing was doing, green while drawing, ochre while a dip is forgiven and red while it pulls back. Blinks, jaw or muscle tension and movement come straight from the headset on this computer. Focus changes, motifs and flowers are reported by the iPad. Hover the chart to read any moment.</p>
   </section>
 </main>
 
@@ -568,10 +571,10 @@ function renderReadout() {
   const d = disp, mine = d && sid && d.sid === sid, live = mine && (d.stage === "baseline" || d.stage === "record");
   let txt;
   if (!live) txt = TLX.start != null ? "Session over. Hover the chart to read any moment." : "Brainwaves and activity are live. Focus appears once a session starts.";
-  else if (typeof d.sc !== "number" || d.sc < 0) txt = "Learning this visitor's resting signal. Focus appears after 15 seconds.";
+  else if (typeof d.sc !== "number" || d.sc < 0) txt = "Learning this visitor's baseline. Focus appears after about 12 seconds.";
   else {
     const above = d.f >= TUNE.thr;
-    txt = `Focus ${d.f.toFixed(2)} · this second's score ${d.sc.toFixed(2)} · threshold ${TUNE.thr.toFixed(2)} · ${above ? "above" : "below"}`;
+    txt = `Focus ${d.f.toFixed(2)} · this second's score ${d.sc.toFixed(2)} · threshold ${TUNE.thr.toFixed(2)}, baseline 0.50 · ${above ? "above" : "below"}`;
     if (d.stage === "record") txt += ` · focused for ${Math.round(d.fs || 0)} s of the recording`;
   }
   $("#readout").textContent = txt;
@@ -640,6 +643,8 @@ function drawWaves() {
   g.textAlign = "start"; g.fillStyle = "#2A2620"; g.fillText("Activity", 0, aTop - 12 * d);
   g.save(); g.beginPath(); g.rect(L, 0, R - L, h); g.clip();
   // threshold, each second's score, and the focus the drawing follows
+  g.strokeStyle = "rgba(42,38,32,.4)"; g.lineWidth = 1 * d; g.beginPath(); g.moveTo(L, Math.round(fy(0.5)) + .5); g.lineTo(R, Math.round(fy(0.5)) + .5); g.stroke();
+  g.fillStyle = "#6B6355"; g.textAlign = "right"; g.fillText("baseline level", R - 4 * d, fy(0.5) - 8 * d); g.textAlign = "start";
   g.setLineDash([5 * d, 4 * d]); g.strokeStyle = "#A9553E"; g.lineWidth = 1.2 * d; g.beginPath(); g.moveTo(L, fy(TUNE.thr)); g.lineTo(R, fy(TUNE.thr)); g.stroke(); g.setLineDash([]);
   g.fillStyle = "rgba(42,38,32,.42)";
   for (const s of TLX.scores) { if (s.t < a || s.t > b) continue; g.beginPath(); g.arc(x(s.t), fy(s.v), 2.4 * d, 0, TAU); g.fill(); }
@@ -685,23 +690,28 @@ function renderKeys(relv) {
 
 /* ================= drawing sensitivity, sent to the iPad ================= */
 const TUNE_FIELDS = [
-  ["thr", "Focus threshold", 0.2, 0.9, 0.05, v => v.toFixed(2), "Lower lets the drawing start more easily."],
-  ["bloom", "Seconds of focus per flower", 4, 40, 1, v => `${v} s`, "Fewer seconds draws faster."],
-  ["grace", "Seconds a dip is forgiven", 0, 12, 0.5, v => `${v} s`, "The drawing waits this long before pulling back."],
-  ["unwind", "Seconds to unwind a whole flower", 1, 20, 1, v => `${v} s`, "More seconds keeps the drawing on screen longer."],
+  ["thr", "Focus threshold", 0.2, 0.9, 0.01, v => v.toFixed(2), "0.50 is the visitor's own baseline level. Higher asks for more focus than they had at rest, lower for less."],
+  ["bloom", "Seconds of focus per flower", 4, 40, 0.5, v => `${+v.toFixed(2)} s`, "Fewer seconds draws faster."],
+  ["grace", "Seconds a dip is forgiven", 0, 12, 0.25, v => `${+v.toFixed(2)} s`, "The drawing waits this long before pulling back."],
+  ["unwind", "Seconds to unwind a whole flower", 1, 20, 0.5, v => `${+v.toFixed(2)} s`, "More seconds keeps the drawing on screen longer."],
   ["sustain", "Seconds to earn a band's motif", 1, 10, 1, v => `${v} s`, "How long a band must stay raised to appear on the chart."]
 ];
 let TUNE = { ...S_DEFAULT };
-try { Object.assign(TUNE, JSON.parse(store.get("meditate-tune") || "{}")); } catch (e) {}
-$("#tuneRows").innerHTML = TUNE_FIELDS.map(([k, label, lo, hi, st, , help]) => `<div class="tune"><label for="tu-${k}">${label}</label><input type="range" id="tu-${k}" min="${lo}" max="${hi}" step="${st}"><output id="tv-${k}"></output><p>${help}</p></div>`).join("");
+try { Object.assign(TUNE, JSON.parse(store.get("meditate-tune2") || "{}")); } catch (e) {} // tune2: the threshold now counts from the visitor's baseline
+$("#tuneRows").innerHTML = TUNE_FIELDS.map(([k, label, lo, hi, st, , help]) => `<div class="tune"><label for="tu-${k}">${label}</label><div class="tr"><button type="button" class="nudge" data-k="${k}" data-d="-1" aria-label="${label}, down one step">−</button><input type="range" id="tu-${k}" min="${lo}" max="${hi}" step="${st}"><button type="button" class="nudge" data-k="${k}" data-d="1" aria-label="${label}, up one step">+</button></div><output id="tv-${k}"></output><p>${help}</p></div>`).join("");
 function showTune() { for (const [k, , , , , f] of TUNE_FIELDS) { $("#tu-" + k).value = TUNE[k]; $("#tv-" + k).textContent = f(+TUNE[k]); } }
-function sendTune() { store.set("meditate-tune", JSON.stringify(TUNE)); if (roomRef) roomRef.child("opts/tune").set(TUNE); }
+function sendTune() { store.set("meditate-tune2", JSON.stringify(TUNE)); if (roomRef) roomRef.child("opts/tune2").set(TUNE); }
 for (const [k, , , , , f] of TUNE_FIELDS) $("#tu-" + k).addEventListener("input", e => { TUNE[k] = +e.target.value; $("#tv-" + k).textContent = f(TUNE[k]); sendTune(); });
+for (const b of document.querySelectorAll(".nudge")) b.addEventListener("click", () => {
+  const k = b.dataset.k, [, , lo, hi, st, f] = TUNE_FIELDS.find(x => x[0] === k);
+  TUNE[k] = Math.min(hi, Math.max(lo, Math.round((TUNE[k] + st * +b.dataset.d) / st) * st)); TUNE[k] = +TUNE[k].toFixed(2);
+  $("#tu-" + k).value = TUNE[k]; $("#tv-" + k).textContent = f(TUNE[k]); sendTune();
+});
 $("#tuneReset").addEventListener("click", () => { TUNE = { ...S_DEFAULT }; showTune(); sendTune(); });
 showTune();
 let tuneSeen = false;
 function onOpts(o) { // the room's settings win, so two control pages never disagree; a fresh room gets this page's
-  if (o && o.tune) { TUNE = Object.assign({ ...S_DEFAULT }, o.tune); store.set("meditate-tune", JSON.stringify(TUNE)); showTune(); }
+  if (o && o.tune2) { TUNE = Object.assign({ ...S_DEFAULT }, o.tune2); store.set("meditate-tune2", JSON.stringify(TUNE)); showTune(); }
   else if (!tuneSeen) sendTune();
   tuneSeen = true;
 }
