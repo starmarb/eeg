@@ -1670,21 +1670,89 @@ function frame(now) {
    rooms/{ROOM}/display   what the iPad is showing, so the computer can follow along
    rooms/{ROOM}/control   present while the control page is open
    sessions/{id}          a finished, complete recording, written once and read by the phone that scans its code */
-const FB = (() => {
-  const cfg = window.FIREBASE_CONFIG || {};
-  const filled = !!(window.firebase && cfg.apiKey && cfg.databaseURL && !/PASTE|YOUR_/i.test(cfg.apiKey + cfg.databaseURL));
-  let db = null;
-  if (filled) {
-    try { const app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg); db = firebase.database(app); }
-    catch (e) { console.warn("Firebase did not start", e); }
+/* Local mode, for testing on one computer: the same calls, carried between tabs of one browser instead of through Firebase.
+   It is used when the page is opened with ?local, or when firebase-config.js has not been filled in. Finished charts are kept in this browser only. */
+function localDB() {
+  const KEY = "meditate-local-sessions", ch = new BroadcastChannel("meditate-local");
+  const parts = p => String(p).split("/").filter(Boolean);
+  let tree = {}, ready = false; const listeners = [], connCbs = [], early = [], discs = [];
+  try { tree.sessions = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  const getAt = ps => { let n = tree; for (const k of ps) { if (n == null || typeof n !== "object") return null; n = n[k]; } return n === undefined ? null : n; };
+  function setAt(ps, v) {
+    let n = tree; for (let i = 0; i < ps.length - 1; i++) { if (n[ps[i]] == null || typeof n[ps[i]] !== "object") n[ps[i]] = {}; n = n[ps[i]]; }
+    if (v == null) delete n[ps[ps.length - 1]]; else n[ps[ps.length - 1]] = v;
   }
-  return {
-    ok: !!db,
-    ref: p => db.ref(p),
-    get TS() { return firebase.database.ServerValue.TIMESTAMP; },
-    onConnected(cb) { db.ref(".info/connected").on("value", s => cb(s.val() === true)); }
+  const resolve = v => { if (v && typeof v === "object") { if (v[".sv"] === "timestamp") return Date.now(); const o = Array.isArray(v) ? [] : {}; for (const k of Object.keys(v)) { const r = resolve(v[k]); if (r != null) o[k] = r; } return Object.keys(o).length ? o : null; } return v; };
+  const snap = (path, v) => ({ key: parts(path).pop() || null, val: () => (v == null ? null : JSON.parse(JSON.stringify(v))), exists: () => v != null });
+  function fire(L) {
+    const v = getAt(parts(L.path));
+    if (L.ev === "value") { const j = JSON.stringify(v); if (j !== L.last) { L.last = j; L.cb(snap(L.path, v)); } }
+    else if (L.ev === "child_added") {
+      if (v == null || typeof v !== "object") { L.seen = new Set(); return; }
+      const ks = Object.keys(v).sort((a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b)) ? a - b : a < b ? -1 : 1);
+      for (const k of ks) if (!L.seen.has(k)) { L.seen.add(k); L.cb(snap(L.path + "/" + k, v[k])); }
+    }
+  }
+  let queued = false;
+  const notify = () => { if (!ready || queued) return; queued = true; Promise.resolve().then(() => { queued = false; for (const L of listeners.slice()) fire(L); }); };
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(tree.sessions || {})); } catch (e) {} }
+  function apply(path, v, local) {
+    const ps = parts(path); setAt(ps, v);
+    if (ps[0] === "sessions") persist();
+    if (local) { ch.postMessage({ t: "set", path, value: v }); if (!ready) early.push([path, v]); }
+    notify();
+  }
+  function goReady() { if (ready) return; ready = true; for (const c of connCbs) c(snap(".info/connected", true)); notify(); }
+  ch.onmessage = e => {
+    const m = e.data;
+    if (m.t === "set") { setAt(parts(m.path), m.value); notify(); }
+    else if (m.t === "hello" && ready) ch.postMessage({ t: "tree", tree });
+    else if (m.t === "tree" && !ready) { tree = m.tree || {}; for (const [p, v] of early) setAt(parts(p), v); goReady(); }
   };
+  ch.postMessage({ t: "hello" });
+  setTimeout(goReady, 250); // no other tab answered: this one starts the room
+  addEventListener("pagehide", () => { for (const p of discs) { setAt(parts(p), null); ch.postMessage({ t: "set", path: p, value: null }); } });
+  function write(path, v) {
+    v = resolve(v);
+    if (parts(path)[0] === "sessions" && getAt(parts(path)) != null) return Promise.reject(new Error("PERMISSION_DENIED"));
+    apply(parts(path).join("/"), v, true); return Promise.resolve();
+  }
+  const pushKey = () => { const c = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz"; let k = "-L"; for (let i = 0; i < 18; i++) k += c[Math.floor(Math.random() * 64)]; return k; };
+  function Ref(path) {
+    path = parts(path).join("/");
+    const r = {
+      key: parts(path).pop() || null,
+      child: p => Ref(path + "/" + p),
+      set: v => write(path, v),
+      remove: () => write(path, null),
+      push: () => Ref(path + "/" + pushKey()),
+      on(ev, cb) {
+        if (path === ".info/connected") { connCbs.push(cb); if (ready) setTimeout(() => cb(snap(path, true)), 0); return cb; }
+        const L = { path, ev, cb, last: undefined, seen: new Set() }; listeners.push(L); if (ready) setTimeout(() => fire(L), 0); return cb;
+      },
+      off(ev, cb) { for (let i = listeners.length - 1; i >= 0; i--) { const L = listeners[i]; if (L.path === path && (!ev || L.ev === ev) && (!cb || L.cb === cb)) listeners.splice(i, 1); } },
+      once() { return new Promise(res => { const go = () => res(snap(path, getAt(parts(path)))); if (ready) go(); else connCbs.push(go); }); },
+      onDisconnect: () => ({ remove: () => { if (!discs.includes(path)) discs.push(path); return Promise.resolve(); } })
+    };
+    return r;
+  }
+  return { ref: p => Ref(p || ""), onConnected: cb => Ref(".info/connected").on("value", s => cb(s.val() === true)) };
+}
+
+const FB = (() => {
+  const cfg = window.FIREBASE_CONFIG || {}, wantLocal = /[?&]local\b/.test(location.search);
+  const filled = !!(window.firebase && cfg.apiKey && cfg.databaseURL && !/PASTE|YOUR_/i.test(cfg.apiKey + cfg.databaseURL));
+  if (filled && !wantLocal) {
+    try {
+      const app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg), db = firebase.database(app);
+      return { ok: true, local: false, ref: p => db.ref(p), get TS() { return firebase.database.ServerValue.TIMESTAMP; }, onConnected(cb) { db.ref(".info/connected").on("value", s => cb(s.val() === true)); } };
+    } catch (e) { console.warn("Firebase did not start", e); }
+  }
+  if (typeof BroadcastChannel !== "function") return { ok: false, local: false };
+  const L = localDB();
+  return { ok: true, local: true, ref: L.ref, TS: { ".sv": "timestamp" }, onConnected: L.onConnected };
 })();
+const LOCAL_Q = FB.local ? "&local" : "";
 const ROOM_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", ROOM_RE = /^[A-Z2-9]{6}$/;
 const newRoom = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => ROOM_CHARS[b % ROOM_CHARS.length]).join("");
 const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
@@ -1705,7 +1773,7 @@ function paintQR(cv, segments, level, maxCss) {
 let ROOM = null, roomRef = null, sid = "", sessSrc = "muse", epsRef = null, lastEpochAt = 0, lastCmd, bellWanted = false;
 let res = "", savedKey = "", why = "", keepCtx = null, kioskWake = null, ctlOnline = false, lastPush = 0, lastStage = "";
 const keep = $("#keep"), keepQr = $("#keepQr"), keepText = $("#keepText");
-const BASE = location.origin + location.pathname;
+const BASE = location.origin + location.pathname + (FB.local ? "?local" : "");
 const inSession = () => stage === "baseline" || stage === "record";
 
 function demoStart() {
@@ -1713,7 +1781,7 @@ function demoStart() {
   if (h.startsWith("#s=") || h.startsWith("#c=")) { viewer(h); return; }
   document.body.classList.add("display");
   setStage("intro");
-  if (!FB.ok) { roomLine("The database is not set up yet. Add your Firebase settings to firebase-config.js."); return; }
+  if (!FB.ok) { roomLine("This browser can't run the demo display."); return; }
   const q = new URLSearchParams(location.search), r = (q.get("room") || store.get("meditate-room") || "").toUpperCase();
   if (!ROOM_RE.test(r)) { $("#joinForm").hidden = false; return; }
   store.set("meditate-room", r);
@@ -1745,14 +1813,14 @@ async function viewer(h) {
 }
 
 function roomLine(text) { const el = $("#roomLine"); el.textContent = text; el.hidden = !text; }
-function updateRoomLine() { if (ROOM) roomLine(`Room ${ROOM} · ${ctlOnline ? "control page connected" : "waiting for the control page"}`); }
+function updateRoomLine() { if (ROOM) roomLine(`Room ${ROOM}${FB.local ? " · local test" : ""} · ${ctlOnline ? "control page connected" : "waiting for the control page"}`); }
 
 $("#joinForm").addEventListener("submit", e => {
   e.preventDefault();
   const r = $("#joinInput").value.trim().toUpperCase();
   if (!ROOM_RE.test(r)) { $("#joinInput").focus(); return; }
   store.set("meditate-room", r);
-  location.search = "?room=" + r;
+  location.search = "?room=" + r + LOCAL_Q;
 });
 
 function join(r) {
@@ -1779,7 +1847,7 @@ $("#tapGate").addEventListener("click", () => {
     const b = keepCtx.createBuffer(1, 1, 22050), s = keepCtx.createBufferSource(); s.buffer = b; s.connect(keepCtx.destination); s.start(0);
     keepCtx.resume && keepCtx.resume();
   } catch (e) {}
-  const el = document.documentElement, fs = el.requestFullscreen || el.webkitRequestFullscreen;
+  const el = document.documentElement, fs = window.top === window && (el.requestFullscreen || el.webkitRequestFullscreen); // not inside the preview frame
   try { const pr = fs && fs.call(el); pr && pr.catch && pr.catch(() => {}); } catch (e) {}
   holdWake(); pushState(true);
 });

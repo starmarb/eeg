@@ -29,6 +29,16 @@ The values in `firebase-config.js` are meant to be public. The rules protect the
 
 The room code is remembered on both devices, so reloading either page reconnects them. **New room** on the pairing screen makes a fresh code.
 
+## Testing on your computer
+
+Before Firebase is set up, or with `?local` added to the address, the pages run in local mode. The control page and the display talk between tabs of the same browser, and nothing is sent to the database.
+
+1. Get the files with `git fetch` and `git checkout demo-page` in your eeg folder.
+2. In that folder, run `python3 -m http.server 8000`.
+3. Open `http://localhost:8000/demo/preview.html` in Chrome. It shows the control page and an iPad-sized display side by side. **Run 12 times faster** turns a whole session into about ten seconds, and **iPad upright** switches the display to portrait.
+
+Connect Muse works on localhost, so the real headset can be checked from the preview. In local mode the QR code only opens in the same browser, since a phone can't reach your computer's localhost.
+
 ## Notes
 
 - Web Bluetooth only works in Chrome or Edge on a computer or Android, which is why the headset connects to the computer.

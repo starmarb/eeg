@@ -180,9 +180,10 @@ dialog .wrap{display:grid;gap:14px;justify-items:center;text-align:center}
   <div class="wrap">
     <h2 id="pairTitle">Open the display on the iPad</h2>
     <canvas id="pairQr" role="img" aria-label="QR code for the display page"></canvas>
-    <p>Scan this with the iPad camera, or type the address into Safari.</p>
+    <p id="pairHint">Scan this with the iPad camera, or type the address into Safari.</p>
     <p class="url" id="pairUrl"></p>
     <div class="row" style="justify-content:center">
+      <a class="btn quiet" id="pairOpen" href="#" target="_blank" rel="noopener" hidden style="text-decoration:none">Open in a new tab</a>
       <button class="btn quiet" id="copyBtn" type="button">Copy address</button>
       <button class="btn quiet" id="newRoomBtn" type="button">New room</button>
       <button class="btn" id="pairClose" type="button">Done</button>
@@ -323,21 +324,89 @@ const INSTRUCTIONS = [
    rooms/{ROOM}/display   what the iPad is showing, so the computer can follow along
    rooms/{ROOM}/control   present while the control page is open
    sessions/{id}          a finished, complete recording, written once and read by the phone that scans its code */
-const FB = (() => {
-  const cfg = window.FIREBASE_CONFIG || {};
-  const filled = !!(window.firebase && cfg.apiKey && cfg.databaseURL && !/PASTE|YOUR_/i.test(cfg.apiKey + cfg.databaseURL));
-  let db = null;
-  if (filled) {
-    try { const app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg); db = firebase.database(app); }
-    catch (e) { console.warn("Firebase did not start", e); }
+/* Local mode, for testing on one computer: the same calls, carried between tabs of one browser instead of through Firebase.
+   It is used when the page is opened with ?local, or when firebase-config.js has not been filled in. Finished charts are kept in this browser only. */
+function localDB() {
+  const KEY = "meditate-local-sessions", ch = new BroadcastChannel("meditate-local");
+  const parts = p => String(p).split("/").filter(Boolean);
+  let tree = {}, ready = false; const listeners = [], connCbs = [], early = [], discs = [];
+  try { tree.sessions = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  const getAt = ps => { let n = tree; for (const k of ps) { if (n == null || typeof n !== "object") return null; n = n[k]; } return n === undefined ? null : n; };
+  function setAt(ps, v) {
+    let n = tree; for (let i = 0; i < ps.length - 1; i++) { if (n[ps[i]] == null || typeof n[ps[i]] !== "object") n[ps[i]] = {}; n = n[ps[i]]; }
+    if (v == null) delete n[ps[ps.length - 1]]; else n[ps[ps.length - 1]] = v;
   }
-  return {
-    ok: !!db,
-    ref: p => db.ref(p),
-    get TS() { return firebase.database.ServerValue.TIMESTAMP; },
-    onConnected(cb) { db.ref(".info/connected").on("value", s => cb(s.val() === true)); }
+  const resolve = v => { if (v && typeof v === "object") { if (v[".sv"] === "timestamp") return Date.now(); const o = Array.isArray(v) ? [] : {}; for (const k of Object.keys(v)) { const r = resolve(v[k]); if (r != null) o[k] = r; } return Object.keys(o).length ? o : null; } return v; };
+  const snap = (path, v) => ({ key: parts(path).pop() || null, val: () => (v == null ? null : JSON.parse(JSON.stringify(v))), exists: () => v != null });
+  function fire(L) {
+    const v = getAt(parts(L.path));
+    if (L.ev === "value") { const j = JSON.stringify(v); if (j !== L.last) { L.last = j; L.cb(snap(L.path, v)); } }
+    else if (L.ev === "child_added") {
+      if (v == null || typeof v !== "object") { L.seen = new Set(); return; }
+      const ks = Object.keys(v).sort((a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b)) ? a - b : a < b ? -1 : 1);
+      for (const k of ks) if (!L.seen.has(k)) { L.seen.add(k); L.cb(snap(L.path + "/" + k, v[k])); }
+    }
+  }
+  let queued = false;
+  const notify = () => { if (!ready || queued) return; queued = true; Promise.resolve().then(() => { queued = false; for (const L of listeners.slice()) fire(L); }); };
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(tree.sessions || {})); } catch (e) {} }
+  function apply(path, v, local) {
+    const ps = parts(path); setAt(ps, v);
+    if (ps[0] === "sessions") persist();
+    if (local) { ch.postMessage({ t: "set", path, value: v }); if (!ready) early.push([path, v]); }
+    notify();
+  }
+  function goReady() { if (ready) return; ready = true; for (const c of connCbs) c(snap(".info/connected", true)); notify(); }
+  ch.onmessage = e => {
+    const m = e.data;
+    if (m.t === "set") { setAt(parts(m.path), m.value); notify(); }
+    else if (m.t === "hello" && ready) ch.postMessage({ t: "tree", tree });
+    else if (m.t === "tree" && !ready) { tree = m.tree || {}; for (const [p, v] of early) setAt(parts(p), v); goReady(); }
   };
+  ch.postMessage({ t: "hello" });
+  setTimeout(goReady, 250); // no other tab answered: this one starts the room
+  addEventListener("pagehide", () => { for (const p of discs) { setAt(parts(p), null); ch.postMessage({ t: "set", path: p, value: null }); } });
+  function write(path, v) {
+    v = resolve(v);
+    if (parts(path)[0] === "sessions" && getAt(parts(path)) != null) return Promise.reject(new Error("PERMISSION_DENIED"));
+    apply(parts(path).join("/"), v, true); return Promise.resolve();
+  }
+  const pushKey = () => { const c = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz"; let k = "-L"; for (let i = 0; i < 18; i++) k += c[Math.floor(Math.random() * 64)]; return k; };
+  function Ref(path) {
+    path = parts(path).join("/");
+    const r = {
+      key: parts(path).pop() || null,
+      child: p => Ref(path + "/" + p),
+      set: v => write(path, v),
+      remove: () => write(path, null),
+      push: () => Ref(path + "/" + pushKey()),
+      on(ev, cb) {
+        if (path === ".info/connected") { connCbs.push(cb); if (ready) setTimeout(() => cb(snap(path, true)), 0); return cb; }
+        const L = { path, ev, cb, last: undefined, seen: new Set() }; listeners.push(L); if (ready) setTimeout(() => fire(L), 0); return cb;
+      },
+      off(ev, cb) { for (let i = listeners.length - 1; i >= 0; i--) { const L = listeners[i]; if (L.path === path && (!ev || L.ev === ev) && (!cb || L.cb === cb)) listeners.splice(i, 1); } },
+      once() { return new Promise(res => { const go = () => res(snap(path, getAt(parts(path)))); if (ready) go(); else connCbs.push(go); }); },
+      onDisconnect: () => ({ remove: () => { if (!discs.includes(path)) discs.push(path); return Promise.resolve(); } })
+    };
+    return r;
+  }
+  return { ref: p => Ref(p || ""), onConnected: cb => Ref(".info/connected").on("value", s => cb(s.val() === true)) };
+}
+
+const FB = (() => {
+  const cfg = window.FIREBASE_CONFIG || {}, wantLocal = /[?&]local\b/.test(location.search);
+  const filled = !!(window.firebase && cfg.apiKey && cfg.databaseURL && !/PASTE|YOUR_/i.test(cfg.apiKey + cfg.databaseURL));
+  if (filled && !wantLocal) {
+    try {
+      const app = firebase.apps && firebase.apps.length ? firebase.app() : firebase.initializeApp(cfg), db = firebase.database(app);
+      return { ok: true, local: false, ref: p => db.ref(p), get TS() { return firebase.database.ServerValue.TIMESTAMP; }, onConnected(cb) { db.ref(".info/connected").on("value", s => cb(s.val() === true)); } };
+    } catch (e) { console.warn("Firebase did not start", e); }
+  }
+  if (typeof BroadcastChannel !== "function") return { ok: false, local: false };
+  const L = localDB();
+  return { ok: true, local: true, ref: L.ref, TS: { ".sv": "timestamp" }, onConnected: L.onConnected };
 })();
+const LOCAL_Q = FB.local ? "&local" : "";
 const ROOM_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", ROOM_RE = /^[A-Z2-9]{6}$/;
 const newRoom = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => ROOM_CHARS[b % ROOM_CHARS.length]).join("");
 const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
@@ -358,10 +427,10 @@ const q = new URLSearchParams(location.search);
 let ROOM = (q.get("room") || store.get("meditate-control-room") || "").toUpperCase();
 if (!ROOM_RE.test(ROOM)) ROOM = newRoom();
 store.set("meditate-control-room", ROOM);
-const DISPLAY_URL = new URL("./", location.href).href;
+const DISPLAY_URL = new URL(FB.local ? "index.html" : "./", location.href).href; // a local test may run where a folder address does not open its index
 const roomRef = FB.ok ? FB.ref("rooms/" + ROOM) : null;
 $("#roomCode").textContent = ROOM;
-if (!FB.ok) { const b = $("#banner"); b.textContent = "The database is not set up yet. Add your Firebase settings to firebase-config.js and reload. You can still check the headset contact."; b.hidden = false; }
+if (!FB.ok || (FB.local && window.top === window)) { const b = $("#banner"); b.textContent = FB.local ? "Local test. This runs in this browser only, without the database. Open the display in another tab or window of this browser with Open on iPad." : "This browser can't run the demo. Use a current version of Chrome or Edge."; b.hidden = false; }
 
 /* ================= state ================= */
 let mode = null;            // "muse" or "sim" once a source is chosen
@@ -440,6 +509,7 @@ $("#connectBtn").addEventListener("click", async () => {
   catch (e) {
     const n = e && e.name;
     if (n === "NotFoundError") {}
+    else if (n === "SecurityError") hsNote("Bluetooth is blocked in this embedded preview. Open the control page from your own computer to use the headset, or use the simulated signal.");
     else if (n === "Athena") hsNote("This looks like a Muse S Athena, which uses a newer Bluetooth format that this page doesn't read yet.");
     else if (n === "Silent") hsNote("The headset connected but sent no signal. Turn it off and on again, close the Muse app on any phone it is paired with, and try once more.");
     else hsNote("The headset didn't connect. Make sure it is on, charged and not connected to the Muse app on a phone, then try again.");
@@ -502,7 +572,7 @@ function remember(key, kind) {
 }
 function showResultBox(text, warn, key) {
   const b = $("#resultBox"); b.hidden = !text; b.classList.toggle("warn", !!warn); b.textContent = text;
-  if (key) { b.append(" "); const a = document.createElement("a"); a.href = `${DISPLAY_URL}#s=${encodeURIComponent(key)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the chart"; b.append(a); }
+  if (key) { b.append(" "); const a = document.createElement("a"); a.href = `${DISPLAY_URL}${FB.local ? "?local" : ""}#s=${encodeURIComponent(key)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Open the chart"; b.append(a); }
 }
 function renderSaved() {
   const list = $("#savedList"); $("#savedEmpty").hidden = saved.length > 0;
@@ -511,7 +581,7 @@ function renderSaved() {
     const li = document.createElement("li"), t = document.createElement("span"); t.className = "meta";
     t.textContent = new Date(s.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + (s.src === "sim" ? " · simulated" : "");
     li.append(t);
-    if (s.key) { const a = document.createElement("a"); a.href = `${DISPLAY_URL}#s=${encodeURIComponent(s.key)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = s.key; li.append(a); }
+    if (s.key) { const a = document.createElement("a"); a.href = `${DISPLAY_URL}${FB.local ? "?local" : ""}#s=${encodeURIComponent(s.key)}`; a.target = "_blank"; a.rel = "noopener"; a.textContent = s.key; li.append(a); }
     else { const n = document.createElement("span"); n.textContent = "kept in the QR code only"; li.append(n); }
     list.append(li);
   }
@@ -535,7 +605,7 @@ const STAGE = { intro: "Waiting", baseline: "Baseline", record: "Recording", pai
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 function render() {
   const online = !!disp, mine = disp && sid && disp.sid === sid;
-  $("#dbDot").classList.toggle("on", dbOnline); $("#dbText").textContent = !FB.ok ? "Database not set up" : dbOnline ? "Database connected" : "Database offline";
+  $("#dbDot").classList.toggle("on", dbOnline); $("#dbText").textContent = !FB.ok ? "No database" : FB.local ? "Local test" : dbOnline ? "Database connected" : "Database offline";
   $("#ipadDot").classList.toggle("on", online); $("#ipadText").textContent = online ? "iPad connected" : "iPad not connected";
   // headset
   $("#connectBtn").textContent = mode === "muse" ? "Disconnect" : "Connect Muse";
@@ -553,7 +623,7 @@ function render() {
   else if (!ready()) line = "Contact is good. Hold still for a moment.";
   else line = mode === "sim" ? "Simulated signal is ready." : "All four sensors have good contact.";
   if (!streaming && mode) {
-    if (!FB.ok) line += " The database is not set up, so the iPad can't be reached.";
+    if (!FB.ok) line += " The display can't be reached from this browser.";
     else if (!online) line += " Open the display on the iPad to start.";
     canStart = FB.ok && online && ready(); canForce = FB.ok && online && !canStart;
   }
@@ -594,8 +664,10 @@ setInterval(render, 250);
 /* ================= pairing the iPad ================= */
 const pairDlg = $("#pairDlg");
 function openPair() {
-  const url = `${DISPLAY_URL}?room=${ROOM}`;
+  const url = `${DISPLAY_URL}?room=${ROOM}${LOCAL_Q}`;
   $("#pairUrl").textContent = url;
+  $("#pairHint").textContent = FB.local ? "In local mode, open this address in another tab or window of this browser." : "Scan this with the iPad camera, or type the address into Safari.";
+  $("#pairOpen").href = url; $("#pairOpen").hidden = !FB.local;
   try { paintQR($("#pairQr"), [[url, "Byte"]], "M", 240); } catch (e) {}
   pairDlg.showModal();
 }
@@ -605,7 +677,7 @@ $("#copyBtn").addEventListener("click", async () => { try { await navigator.clip
 $("#newRoomBtn").addEventListener("click", () => { if (streaming) return; store.set("meditate-control-room", newRoom()); location.search = ""; });
 
 renderSaved(); render(); requestAnimationFrame(frame);
-if (!disp && FB.ok) setTimeout(() => { if (!disp) openPair(); }, 2500);
+if (!disp && FB.ok && window.top === window) setTimeout(() => { if (!disp) openPair(); }, 2500);
 if (FAST) window.__ctl = { get mode() { return mode; }, get disp() { return disp; }, get sent() { return sent; }, get streaming() { return streaming; }, qual, mu, ROOM, TH };
 })();
 
